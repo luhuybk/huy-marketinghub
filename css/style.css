@@ -1639,3 +1639,21 @@ tr.rv-dang{background:var(--bg3)}
 .bk-n{font-size:10px;color:var(--tx3);white-space:nowrap}
 @media (max-width:600px){ .bk-tbl td,.bk-tbl th{padding:6px 4px;font-size:12px} .bk-tbl td:first-child{white-space:normal}
   .bk-tbl .chip{display:block;width:fit-content;margin:2px 0 0 auto;font-size:10.5px} .bk-v{font-size:9px} .bk-n{font-size:8.5px;writing-mode:vertical-rl;transform:rotate(180deg)} .bk-tuan{height:170px} }
+
+/* 💬 Tin khách cần xử lý */
+.cx-head{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.cx-bot{font-size:12.5px}
+.cx-list{display:flex;flex-direction:column;gap:10px;max-width:760px}
+.cx-card{display:flex;flex-direction:column;gap:6px}
+.cx-card.cx-xong{opacity:.7}
+.cx-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.cx-tag{margin-left:auto;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--bg3);white-space:nowrap}
+.cx-tag.cx-chuyen_ban{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.cx-tag.cx-gui_bao{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.cx-tin{background:var(--bg3);border-radius:10px;padding:7px 10px;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.cx-bao{border-left:3px solid var(--warn);padding:4px 10px;font-size:13.5px;background:color-mix(in srgb,var(--warn) 9%,transparent);border-radius:0 8px 8px 0}
+.cx-ta{width:100%;font-size:14.5px;line-height:1.45;resize:vertical}
+.cx-st{font-size:13px}
+.cx-ghi{font-size:12.5px}
+.cx-btns{display:flex;flex-wrap:wrap;gap:6px}
+.cx-btns .btn:disabled{opacity:.45;pointer-events:none}

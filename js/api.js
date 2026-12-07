@@ -255,6 +255,9 @@ const Server = (() => {
   const rivalDesc    = ids     => call('rival_desc', {ids});
   const rivalShopDel = id      => call('rival_shop_del', {id});
   const rivalShopSave = (id, every) => call('rival_shop_save', {id, every});
+  /* 💬 Tin khách cần xử lý (bot chat CSKH) */
+  const chatList = ()                => call('chat_list');
+  const chatAct  = (conv, act, text) => call('chat_act', {conv, act, text: text || ''});
   /* ảnh của bảng xây dựng sản phẩm */
   const bimgUp  = (build, data) => call('bimg_up', {build, data});
   const bimgDel = id            => call('bimg_del', {id});
@@ -268,7 +271,7 @@ const Server = (() => {
 
   return {probe, login, logout, logoutAll, pull, push, pushBeacon, stats,
           tgGet, tgSave, tgTest, tgReport, tgHook, remind, ingestList, ingestSet,
-          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, adTgUp, rvNhac, adTgMute, botView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
+          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, chatList, chatAct, adTgUp, rvNhac, adTgMute, botView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
           users, userNames, userSave, userDel, takeWhoChanged, notePerms,
           available, authed, state, role, isOwner, name, perms, may, call};
 })();
@@ -370,4 +373,4 @@ const Gate = (() => {
 })();
 window.Gate = Gate;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "9f0749ca"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "72e5aba8"]);
