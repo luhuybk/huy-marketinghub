@@ -3249,3 +3249,12 @@ Ba quy ước giữ cho mã không rối khi lớn dần:
    “phải có 6 tệp”; giờ nó đếm thẳng từ các thẻ `<script>` trong trang. Viết
    cứng thì thêm một tệp là bộ kiểm tra báo lệch trên một bản dựng hoàn toàn
    đúng — nó tự dựng ra đúng cái lỗi nó sinh ra để bắt.
+
+## 💬 Tin khách cần xử lý (bot chat CSKH)
+
+Bot chat CSKH (`sapo-chatbot/`, chạy trên VPS cùng bot QC) đọc hộp chat Sapo, tự trả lời tin chào/tin ngắn. Tin nào cần người thì bot đẩy vào Hub qua `api/chat.php` (token ghép nối như `bot.php`: lần đầu chủ bấm **Cho phép** ở Cài đặt → Nhận số liệu quảng cáo tự động).
+
+- Trang `#chat` (quyền `chat`): ⏳ Chờ trả lời (bản nháp AI sửa được) · 📌 Cần theo dõi (đã trả lời nhưng còn việc trong ghi chú `bao_ban`) · ✅ Đã xong (3 ngày).
+- **📤 Gửi cho khách** chỉ ghi một lệnh vào `chat_lenh`; bot hỏi Hub ~20 giây/lần, kiểm lại hội thoại (đã có người trả lời trong Sapo thì không gửi) rồi gửi. Lệnh quá 30 phút tự huỷ. Hub không tự gửi gì cho khách.
+- Shop trả lời trong Sapo → bot báo `tl`, việc tự chuyển sang Cần theo dõi / Đã xong. Khách nhắn thêm → việc mở lại.
+- Dữ liệu ở bảng `chat_viec` / `chat_lenh` (có tin khách) — không đồng bộ qua `items`. Luật ở `chatBot()`/`chatList()`/`chatAct()` trong `api/lib.php`, bản Node trong `serve.js`.

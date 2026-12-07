@@ -101,7 +101,7 @@ function khTachAds(store){
 const KH_PERMS = ['dash','pipeline','kols','clips','postfb','posttt','ads',
                   'improve','newprod','compare','resources','cost','launch',
                   'adreport','keywords','rival','build','giasi',
-                  'adtong','botgio'];
+                  'adtong','botgio','chat'];
 const KH_KIND_PERM = {
   kols:['kols','pipeline'], statuses:['kols','pipeline'], templates:['kols','pipeline'],
   bookings:['pipeline','kols','clips'], clips:['clips','pipeline','kols'],
@@ -715,6 +715,16 @@ function api(req, res, body){
       if (!khMay(me, 'adreport') && !khMay(me, 'ads') && !khMay(me, 'adtong')) return fail('Tài khoản này chưa được xem Báo cáo Ads.', 403);
       const r = adMocSet(inp, (me && me.name) || '');
       return r.error ? fail(r.error) : send(Object.assign({ok:true}, r));
+    }
+    /* 💬 Tin khách cần xử lý — xem chatList()/chatAct() bên PHP */
+    case 'chat_list': {
+      if (!perm('chat')) return;
+      return send(Object.assign({ok:true}, chatList()));
+    }
+    case 'chat_act': {
+      if (!perm('chat')) return;
+      const r = chatAct(String(inp.conv || ''), String(inp.act || ''), String(inp.text || ''), (me && me.name) || '');
+      return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
     }
     /* Bot ROAS theo giờ — xem botView()/botPause() */
     case 'bot_view': {
@@ -1760,6 +1770,104 @@ function botRoute(req, res, body){
   return r.error ? out({ok:false, error:r.error}, 400) : out(r);
 }
 
+/* ---------------- 💬 Tin khách cần xử lý: bản Node của chatBot/chatList/chatAct (api/lib.php) ---------------- */
+const chatNow = () => new Date().toISOString().slice(0, 19) + 'Z';
+const chatTxt = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+function chatTables(D){
+  D.exec(`CREATE TABLE IF NOT EXISTS chat_viec (conv TEXT PRIMARY KEY, data TEXT NOT NULL,
+      trang TEXT NOT NULL, at TEXT NOT NULL, xong_at TEXT, xong_by TEXT);
+    CREATE TABLE IF NOT EXISTS chat_lenh (id INTEGER PRIMARY KEY AUTOINCREMENT, conv TEXT NOT NULL,
+      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);`);
+}
+function chatGet(D, conv){
+  const r = D.prepare('SELECT * FROM chat_viec WHERE conv = ?').get(conv);
+  if (!r) return null;
+  try { r.data = JSON.parse(r.data) || {}; } catch(e){ r.data = {}; }
+  return r;
+}
+function chatPut(D, conv, data, trang, by){
+  D.prepare(`INSERT INTO chat_viec (conv, data, trang, at, xong_at, xong_by) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(conv) DO UPDATE SET data = excluded.data, trang = excluded.trang, at = excluded.at,
+      xong_at = excluded.xong_at, xong_by = excluded.xong_by`)
+    .run(conv, JSON.stringify(data), trang, chatNow(), trang === 'xong' ? chatNow() : null, by == null ? null : by);
+}
+const chatSauTraLoi = d => String(d.bao_ban || '').trim() !== '' ? 'theo' : 'xong';
+const chatArr = (v, n) => (Array.isArray(v) ? v : []).slice(0, n);
+function chatBot(inp){
+  const D = db(); chatTables(D);
+  const n = {moi:0, tl:0, kq:0};
+  for (const x of chatArr(inp.items, 200)){
+    const conv = chatTxt(x && x.conv, 80);
+    if (!conv) continue;
+    const d = {kenh:chatTxt(x.kenh, 60), khach:chatTxt(x.khach, 80),
+               tin:(Array.isArray(x.tin) ? x.tin : []).slice(-8).map(s => chatTxt(s, 600)),
+               tra_loi:chatTxt(x.tra_loi, 2000), hanh_dong:chatTxt(x.hanh_dong, 20),
+               bao_ban:chatTxt(x.bao_ban, 600), ghi_chu:chatTxt(x.ghi_chu, 200), tKhach:parseInt(x.tKhach) || 0};
+    const cu = chatGet(D, conv);
+    if (cu && (+cu.data.tKhach || 0) >= d.tKhach) continue;
+    chatPut(D, conv, d, 'cho'); n.moi++;
+  }
+  for (const x of chatArr(inp.tl, 200)){
+    const conv = chatTxt(x && x.conv, 80), cu = conv ? chatGet(D, conv) : null;
+    if (!cu || cu.trang !== 'cho' || (+x.t || 0) < (+cu.data.tKhach || 0)) continue;
+    cu.data.traLoiLuc = +x.t;
+    chatPut(D, conv, cu.data, chatSauTraLoi(cu.data), 'Sapo'); n.tl++;
+  }
+  for (const x of chatArr(inp.kq, 100)){
+    const l = D.prepare('SELECT * FROM chat_lenh WHERE id = ?').get(parseInt(x && x.id) || 0);
+    if (!l || l.trang !== 'cho') continue;
+    const ok = !!x.ok;
+    D.prepare('UPDATE chat_lenh SET trang = ?, kq = ? WHERE id = ?').run(ok ? 'ok' : 'loi', chatTxt(x.err, 300), l.id);
+    const cu = chatGet(D, l.conv);
+    if (ok && cu && cu.trang === 'cho'){ cu.data.traLoiLuc = Date.now(); chatPut(D, l.conv, cu.data, chatSauTraLoi(cu.data), l.by_name); }
+    n.kq++;
+  }
+  D.prepare(`UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
+      WHERE trang = 'cho' AND at < ?`).run(new Date(Date.now() - 1800e3).toISOString().slice(0, 19) + 'Z');
+  const lenh = D.prepare(`SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id`).all();
+  return {ok:true, n, lenh};
+}
+function chatList(){
+  const D = db(); chatTables(D);
+  const lenh = {};
+  for (const l of D.prepare('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)').all())
+    lenh[l.conv] = {id:l.id, trang:l.trang, kq:l.kq || '', at:l.at, by:l.by_name, text:l.text};
+  const items = D.prepare(`SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ? ORDER BY at DESC LIMIT 300`)
+    .all(new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19) + 'Z')
+    .map(r => { let d = {}; try { d = JSON.parse(r.data) || {}; } catch(e){}
+      return Object.assign(d, {conv:r.conv, trang:r.trang, at:r.at, xong_at:r.xong_at, xong_by:r.xong_by, lenh:lenh[r.conv] || null}); });
+  const bot = kvGet('chat_bot_at', '');
+  return {items, botAt: typeof bot === 'string' ? bot : ''};
+}
+function chatAct(conv, act, text, by){
+  const D = db(); chatTables(D);
+  const cu = chatGet(D, conv);
+  if (!cu) return {error:'Không thấy hội thoại này.'};
+  if (act === 'xong') chatPut(D, conv, cu.data, 'xong', by);
+  else if (act === 'mo') chatPut(D, conv, cu.data, 'cho');
+  else if (act === 'gui'){
+    text = String(text || '').slice(0, 2000).trim();
+    if (!text) return {error:'Câu trả lời đang trống.'};
+    if (cu.trang !== 'cho') return {error:'Khách này đã được trả lời rồi.'};
+    if (D.prepare(`SELECT COUNT(*) c FROM chat_lenh WHERE conv = ? AND trang = 'cho'`).get(conv).c > 0) return {error:'Đang chờ bot gửi câu trước.'};
+    D.prepare(`INSERT INTO chat_lenh (conv, text, by_name, at, trang) VALUES (?,?,?,?, 'cho')`).run(conv, text, (by || 'Waxshop').slice(0, 60), chatNow());
+  } else return {error:'Thao tác lạ.'};
+  return {ok:true};
+}
+function chatRoute(req, res, body){
+  const out = (o, code = 200) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store'}); res.end(JSON.stringify(o)); };
+  if (req.method !== 'POST') return out({ok:false, error:'Cổng này chỉ nhận POST từ bot.'}, 405);
+  let inp; try { inp = JSON.parse(body || '{}'); } catch(e){ return out({ok:false, error:'Không đọc được JSON.'}, 400); }
+  const tok = String(inp.token || '');
+  if (tok.length < 32) return out({ok:false, error:'Thiếu token.'}, 400);
+  const [tt] = ingestDevice(tok, inp.label || 'Bot chat CSKH', req.socket.remoteAddress);
+  if (tt !== 'ok') return out({ok:false, pending: tt === 'pending', error: tt === 'pending'
+    ? 'Chờ chủ cho phép: Marketing Hub → Cài đặt → Nhận số liệu quảng cáo tự động → Cho phép.'
+    : 'Thiết bị này đã bị thu hồi quyền gửi.'}, 403);
+  kvSet('chat_bot_at', chatNow());
+  return out(chatBot(inp));
+}
+
 function ingestRoute(req, res, body){
   const out = (o, code = 200) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store'}); res.end(JSON.stringify(o)); };
   if (req.method === 'GET'){
@@ -2377,6 +2485,16 @@ http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; if (body.length > 4e6) req.destroy(); });
     req.on('end', () => { try { rivalRoute(req, res, body); } catch(e){
+      res.writeHead(500, {'Content-Type':'application/json'});
+      res.end(JSON.stringify({ok:false, error:e.message}));
+    }});
+    return;
+  }
+
+  if (p === '/api/chat.php'){
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+    req.on('end', () => { try { chatRoute(req, res, body); } catch(e){
       res.writeHead(500, {'Content-Type':'application/json'});
       res.end(JSON.stringify({ok:false, error:e.message}));
     }});

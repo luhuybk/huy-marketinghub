@@ -642,6 +642,18 @@ switch ($action) {
     if (isset($r['error'])) fail($r['error']);
     out(['ok' => true] + $r);
   }
+  /* 💬 Tin khách cần xử lý (bot chat CSKH) — xem chatList()/chatAct() */
+  case 'chat_list': {
+    requirePerm('chat');
+    out(['ok' => true] + chatList());
+  }
+  case 'chat_act': {
+    requirePerm('chat');
+    $u = currentUser();
+    $r = chatAct((string)($in['conv'] ?? ''), (string)($in['act'] ?? ''), (string)($in['text'] ?? ''), (string)($u['name'] ?? ''));
+    if (isset($r['error'])) fail($r['error']);
+    out(['ok' => true] + chatList());
+  }
   /* Bot ROAS theo giờ: quyền botgio riêng (từ 21/11/2026 — trước đó đi theo
      Báo cáo Ads, nên nhân viên chưa được mở bot vẫn tự vào xem được) */
   case 'bot_view': {

@@ -1025,7 +1025,10 @@ const PERMS = [
   {id:'cost',      label:'Tính chi phí',  hint:'giá vốn, lãi mỗi đơn, ngưỡng ROAS'},
   /* Chỉ XEM bảng giá sỉ (bộ `giasi` — không có giá vốn). Sửa giá sỉ vẫn phải có
      `cost`: máy chủ chặn ghi ở KH_KIND_GHI. */
-  {id:'giasi',     label:'Xem giá sỉ',    hint:'bảng giá sỉ cấp 1 và sỉ thường để bán sỉ — không thấy giá vốn'}
+  {id:'giasi',     label:'Xem giá sỉ',    hint:'bảng giá sỉ cấp 1 và sỉ thường để bán sỉ — không thấy giá vốn'},
+  /* Tin khách Shopee/TikTok mà bot chat CSKH chưa tự trả lời được. Có tin khách
+     (tên, nội dung) nên là quyền riêng; dữ liệu ở máy chủ (chat_list), không đồng bộ. */
+  {id:'chat',      label:'Tin khách',     hint:'tin khách Shopee/TikTok cần trả lời tay — xem bản nháp AI, bấm gửi, đánh dấu xong'}
 ];
 const PERM_IDS = PERMS.map(p => p.id);
 const PERM = Object.fromEntries(PERMS.map(p => [p.id, p]));

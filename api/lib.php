@@ -204,7 +204,7 @@ function khTachAds(PDO $pdo): void {
 const KH_PERMS = ['dash','pipeline','kols','clips','postfb','posttt','ads',
                   'improve','newprod','compare','resources','cost','launch',
                   'adreport','keywords','rival','build','giasi',
-                  'adtong','botgio'];
+                  'adtong','botgio','chat'];
 
 /* Bộ dữ liệu nào cần quyền nào. Có MỘT trong số quyền liệt kê là đọc được.
 
@@ -2364,4 +2364,120 @@ function botPause(bool $on, string $key, string $by): array {
   $c['by'] = $by; $c['at'] = gmdate('Y-m-d\TH:i:s\Z');
   kvSet('bot_cfg', $c);
   return botCfgOut($c);
+}
+
+/* ============================================================
+   💬 Tin khách cần xử lý — bot chat CSKH (sapo-chatbot trên VPS) đẩy vào
+   ============================================================
+   Mỗi hội thoại Sapo một dòng `chat_viec` (conv = mã hội thoại):
+     trang 'cho'  = khách đang chờ, chưa ai trả lời (bản nháp AI để sẵn)
+           'theo' = đã trả lời khách nhưng còn việc trong bao_ban (vd "kiểm hạn dùng rồi báo khách")
+           'xong' = xong
+   Trang web bấm 📤 Gửi → một dòng `chat_lenh`; bot hỏi chat.php mỗi ~20 s, gửi
+   trong khung Sapo đã đăng nhập rồi báo kết quả. Hub KHÔNG gửi gì cho khách.
+   Dữ liệu này không đồng bộ qua items (có tin khách) — đọc bằng action chat_list. */
+function chatTables(PDO $pdo): void {
+  $pdo->exec('CREATE TABLE IF NOT EXISTS chat_viec (conv TEXT PRIMARY KEY, data TEXT NOT NULL,
+      trang TEXT NOT NULL, at TEXT NOT NULL, xong_at TEXT, xong_by TEXT);
+    CREATE TABLE IF NOT EXISTS chat_lenh (id INTEGER PRIMARY KEY AUTOINCREMENT, conv TEXT NOT NULL,
+      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);');
+}
+function chatNow(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
+function chatGet(PDO $pdo, string $conv): ?array {
+  $st = $pdo->prepare('SELECT * FROM chat_viec WHERE conv = ?'); $st->execute([$conv]);
+  $r = $st->fetch(); if (!$r) return null;
+  $r['data'] = json_decode((string)$r['data'], true) ?: [];
+  return $r;
+}
+function chatPut(PDO $pdo, string $conv, array $data, string $trang, ?string $by = null): void {
+  $xa = $trang === 'xong' ? chatNow() : null;
+  $pdo->prepare('INSERT INTO chat_viec (conv, data, trang, at, xong_at, xong_by) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(conv) DO UPDATE SET data = excluded.data, trang = excluded.trang, at = excluded.at,
+      xong_at = excluded.xong_at, xong_by = excluded.xong_by')
+      ->execute([$conv, json_encode($data, JSON_UNESCAPED_UNICODE), $trang, chatNow(), $xa, $by]);
+}
+/* Sau khi khách đã được trả lời: còn việc trong bao_ban thì sang 'theo', không thì xong */
+function chatSauTraLoi(array $d): string { return trim((string)($d['bao_ban'] ?? '')) !== '' ? 'theo' : 'xong'; }
+
+/* Bot gọi: {do:"sync", items:[…], tl:[{conv,t}], kq:[{id,ok,err}]} — mọi phần đều tuỳ chọn.
+   Trả về lệnh gửi đang chờ. */
+function chatBot(array $in): array {
+  $pdo = db(); chatTables($pdo);
+  $n = ['moi' => 0, 'tl' => 0, 'kq' => 0];
+  foreach (array_slice(is_array($in['items'] ?? null) ? $in['items'] : [], 0, 200) as $x) {
+    $conv = botTxt($x['conv'] ?? '', 80);
+    if ($conv === '' || !is_array($x)) continue;
+    $tin = array_map(fn($s) => botTxt($s, 600), array_slice(is_array($x['tin'] ?? null) ? $x['tin'] : [], -8));
+    $d = ['kenh' => botTxt($x['kenh'] ?? '', 60), 'khach' => botTxt($x['khach'] ?? '', 80), 'tin' => $tin,
+          'tra_loi' => botTxt($x['tra_loi'] ?? '', 2000), 'hanh_dong' => botTxt($x['hanh_dong'] ?? '', 20),
+          'bao_ban' => botTxt($x['bao_ban'] ?? '', 600), 'ghi_chu' => botTxt($x['ghi_chu'] ?? '', 200),
+          'tKhach' => (int)($x['tKhach'] ?? 0)];
+    $cu = chatGet($pdo, $conv);
+    /* Bot đẩy lại cùng tin khách (vd soạn lại) thì giữ trạng thái chủ đã chọn */
+    if ($cu && (int)($cu['data']['tKhach'] ?? 0) >= $d['tKhach']) continue;
+    chatPut($pdo, $conv, $d, 'cho');
+    $n['moi']++;
+  }
+  foreach (array_slice(is_array($in['tl'] ?? null) ? $in['tl'] : [], 0, 200) as $x) {
+    $conv = botTxt($x['conv'] ?? '', 80);
+    $cu = $conv !== '' ? chatGet($pdo, $conv) : null;
+    if (!$cu || $cu['trang'] !== 'cho' || (int)($x['t'] ?? 0) < (int)($cu['data']['tKhach'] ?? 0)) continue;
+    $cu['data']['traLoiLuc'] = (int)$x['t'];
+    chatPut($pdo, $conv, $cu['data'], chatSauTraLoi($cu['data']), 'Sapo');
+    $n['tl']++;
+  }
+  foreach (array_slice(is_array($in['kq'] ?? null) ? $in['kq'] : [], 0, 100) as $x) {
+    $id = (int)($x['id'] ?? 0);
+    $st = $pdo->prepare('SELECT * FROM chat_lenh WHERE id = ?'); $st->execute([$id]);
+    $l = $st->fetch();
+    if (!$l || $l['trang'] !== 'cho') continue;
+    $ok = !empty($x['ok']);
+    $pdo->prepare('UPDATE chat_lenh SET trang = ?, kq = ? WHERE id = ?')
+        ->execute([$ok ? 'ok' : 'loi', botTxt($x['err'] ?? '', 300), $id]);
+    $cu = chatGet($pdo, (string)$l['conv']);
+    if ($ok && $cu && $cu['trang'] === 'cho') {
+      $cu['data']['traLoiLuc'] = (int)round(microtime(true) * 1000);
+      chatPut($pdo, (string)$l['conv'], $cu['data'], chatSauTraLoi($cu['data']), (string)$l['by_name']);
+    }
+    $n['kq']++;
+  }
+  /* Lệnh chờ quá 30 phút coi như hỏng (bot tắt) — không gửi muộn cho khách */
+  $pdo->prepare("UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
+      WHERE trang = 'cho' AND at < ?")->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 1800)]);
+  $lenh = $pdo->query("SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id")->fetchAll();
+  return ['ok' => true, 'n' => $n, 'lenh' => $lenh];
+}
+
+/* Trang web: việc chưa xong + việc xong trong 3 ngày, kèm lệnh gửi gần nhất của mỗi hội thoại */
+function chatList(): array {
+  $pdo = db(); chatTables($pdo);
+  $st = $pdo->prepare("SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ? ORDER BY at DESC LIMIT 300");
+  $st->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 3 * 86400)]);
+  $lenh = [];
+  foreach ($pdo->query('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)')->fetchAll() as $l)
+    $lenh[$l['conv']] = ['id' => (int)$l['id'], 'trang' => $l['trang'], 'kq' => (string)$l['kq'], 'at' => $l['at'], 'by' => $l['by_name'], 'text' => $l['text']];
+  $ds = [];
+  foreach ($st->fetchAll() as $r)
+    $ds[] = ['conv' => $r['conv'], 'trang' => $r['trang'], 'at' => $r['at'], 'xong_at' => $r['xong_at'], 'xong_by' => $r['xong_by'],
+             'lenh' => $lenh[$r['conv']] ?? null] + (json_decode((string)$r['data'], true) ?: []);
+  $bot = kvGet('chat_bot_at', '');
+  return ['items' => $ds, 'botAt' => is_string($bot) ? $bot : ''];
+}
+/* act: 'xong' | 'mo' (mở lại) | 'gui' (nhờ bot gửi `text`) */
+function chatAct(string $conv, string $act, string $text, string $by): array {
+  $pdo = db(); chatTables($pdo);
+  $cu = chatGet($pdo, $conv);
+  if (!$cu) return ['error' => 'Không thấy hội thoại này.'];
+  if ($act === 'xong') chatPut($pdo, $conv, $cu['data'], 'xong', $by);
+  elseif ($act === 'mo') chatPut($pdo, $conv, $cu['data'], 'cho');
+  elseif ($act === 'gui') {
+    $text = trim(mb_substr($text, 0, 2000, 'UTF-8'));
+    if ($text === '') return ['error' => 'Câu trả lời đang trống.'];
+    if ($cu['trang'] !== 'cho') return ['error' => 'Khách này đã được trả lời rồi.'];
+    $st = $pdo->prepare("SELECT COUNT(*) FROM chat_lenh WHERE conv = ? AND trang = 'cho'"); $st->execute([$conv]);
+    if ((int)$st->fetchColumn() > 0) return ['error' => 'Đang chờ bot gửi câu trước.'];
+    $pdo->prepare("INSERT INTO chat_lenh (conv, text, by_name, at, trang) VALUES (?,?,?,?, 'cho')")
+        ->execute([$conv, $text, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow()]);
+  } else return ['error' => 'Thao tác lạ.'];
+  return ['ok' => true];
 }

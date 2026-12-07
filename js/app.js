@@ -21,6 +21,7 @@ const NAV = [
   {id:'adreport', icon:'📊',label:'Báo cáo Ads',  perm:'adreport'},
   {id:'adtong',   icon:'📈',label:'Tổng quan QC', perm:'adtong'},
   {id:'botgio',   icon:'🤖',label:'Bot ROAS giờ', perm:'botgio'},
+  {id:'chat',     icon:'💬',label:'Tin khách',    perm:'chat'},
   {id:'keywords', icon:'🔎',label:'Đánh từ khoá',  perm:'keywords'},
   {id:'rival',    icon:'🎯',label:'Theo dõi đối thủ', perm:'rival'},
   {id:'cost',     icon:'🧮',label:'Tính chi phí',  perm:'cost'},
@@ -43,7 +44,8 @@ const TITLES = {today:'Hôm nay', dash:'Tổng quan', pipeline:'Booking', kols:'
                 sp:'Sức khoẻ trên Shopee', adreport:'Báo cáo quảng cáo', botgio:'Bot ROAS theo giờ', adtong:'Tổng quan quảng cáo',
                 adcamp:'Chiến dịch', keywords:'Đánh top từ khoá', kw:'Dự án từ khoá',
                 cost:'Tính chi phí', costsp:'Chi phí sản phẩm', pj:'Dự án',
-                launch:'Hàng mới về', rival:'Theo dõi đối thủ', build:'Bảng xây dựng sản phẩm', giasi:'Bảng giá sỉ'};
+                launch:'Hàng mới về', rival:'Theo dõi đối thủ', build:'Bảng xây dựng sản phẩm', giasi:'Bảng giá sỉ',
+                chat:'Tin khách cần xử lý'};
 /* Trang chỉ chủ mở được. Nhân viên gõ thẳng đường dẫn cũng bị đưa về Hôm nay. */
 const OWNER_PAGES = ['settings', 'review'];
 /* Trang con mở từ một trang chính — quyền đi theo trang cha. Mảng = có MỘT
@@ -105,7 +107,7 @@ function render(){
   route = parseHash();
   /* Trang không có gì để "thêm" thì giấu nút + — để nó rơi xuống mặc định là
      mở biểu mẫu booking cho người không có quyền booking */
-  document.body.classList.toggle('nofab', route.page === 'giasi' || route.page === 'adtong');
+  document.body.classList.toggle('nofab', route.page === 'giasi' || route.page === 'adtong' || route.page === 'chat');
   const view = $('#view');
   if (!view) return;
   ensureAdTg();
@@ -140,7 +142,8 @@ function render(){
       case 'rival':    ensureRival(); html = viewRival(); break;
       case 'kw':       html = viewKw(route.id); break;
       case 'cost':     html = viewCost(); break;
-      case 'giasi':    html = viewGiaSi(); break;   // trang này không có nút + (xem nofab)
+      case 'giasi':    html = viewGiaSi(); break;
+      case 'chat':     ensureChat(); html = viewChat(); break;   // trang này không có nút + (xem nofab)
       case 'costsp':   html = viewCostSp(route.id); break;
       case 'pj':       html = viewPj(route.id); break;
       case 'settings': ensureSettingsCfg(); html = viewSettings(); break;
@@ -6907,4 +6910,129 @@ document.addEventListener('paste', e => {
   if (!fs.length) return;
   e.preventDefault();
   bUpload(z.dataset.bid, fs);
+});
+
+/* ============================================================
+   💬 TIN KHÁCH CẦN XỬ LÝ
+   Bot chat CSKH (sapo-chatbot trên VPS) tự trả lời tin chào; tin nào cần
+   người thì bot đẩy vào đây kèm bản nháp AI. Bấm 📤 Gửi = nhờ bot gửi câu
+   trong ô (bot hỏi Hub ~20 giây/lần). Dữ liệu ở máy chủ — chat_list/chat_act.
+   ============================================================ */
+const SAPO_CHAT = 'https://waxshop.mysapo.net/admin/apps/social-channel/social/all';
+const cx = {items:[], botAt:'', err:'', luc:0, busy:false, nhap:{}, dang:{}};
+function ensureChat(){
+  if (!window.Server || !Server.authed() || !may('chat')) return;
+  if (!cx.busy && (!cx.luc || Date.now() - cx.luc > 25e3)) loadChat();
+}
+async function loadChat(r){
+  cx.busy = true; cx.luc = Date.now();
+  try { r = r || await Server.chatList(); cx.items = r.items || []; cx.botAt = r.botAt || ''; cx.err = ''; }
+  catch(e){ cx.err = e.message || 'lỗi không rõ'; }
+  cx.busy = false;
+  /* Đang gõ trong ô trả lời thì không vẽ lại (vẽ lại là mất con trỏ) — chữ đã giữ trong cx.nhap */
+  const a = document.activeElement;
+  if (route.page === 'chat' && !(a && a.matches && a.matches('textarea[data-cx]'))) render();
+}
+/* Đang ở trang thì tự hỏi lại mỗi 30 giây — có lệnh đang chờ bot gửi thì 8 giây */
+setInterval(() => {
+  if (route.page !== 'chat' || document.hidden || cx.busy) return;
+  const cho = cx.items.some(x => x.lenh && x.lenh.trang === 'cho');
+  if (Date.now() - cx.luc > (cho ? 8e3 : 30e3)) loadChat();
+}, 4e3);
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el && el.matches && el.matches('textarea[data-cx]')) cx.nhap[el.dataset.cx] = el.value;
+});
+const cxGio = t => {
+  if (!t) return '';
+  const ms = typeof t === 'number' ? t : Date.parse(t);
+  if (!ms) return '';
+  const p = Math.round((Date.now() - ms) / 6e4);
+  const tg = new Date(ms).toLocaleString('vi-VN', {hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit'});
+  if (p < 1) return 'vừa xong';
+  if (p < 60) return p + ' phút trước';
+  if (p < 24 * 60) return Math.round(p / 60) + ' giờ trước · ' + tg;
+  return tg;
+};
+const CX_NHAN = {gui_bao:'📣 Cần bạn biết', chuyen_ban:'🚨 Chuyển bạn', tu_gui:'💬 Bản nháp', bo_qua:'⏭'};
+
+function viewChat(){
+  if (!window.Server || !Server.authed())
+    return emptyBox('Mục này cần máy chủ', 'Tin khách lưu trên máy chủ — đăng nhập rồi mở lại.');
+  const tab = ['cho','theo','xong'].includes(ui.cxTab) ? ui.cxTab : 'cho';
+  const dem = t => cx.items.filter(x => x.trang === t).length;
+  const ds = cx.items.filter(x => x.trang === tab)
+    .sort((a, b) => tab === 'xong' ? String(b.xong_at).localeCompare(String(a.xong_at)) : (a.tKhach || 0) - (b.tKhach || 0));
+  const botMs = Date.parse(cx.botAt || '') || 0;
+  const botCu = !botMs || Date.now() - botMs > 5 * 6e4;
+  const dau = `<div class="cx-head">
+      <div class="tabs">
+        <button class="tab ${tab === 'cho' ? 'on' : ''}" data-act="cxtab" data-id="cho">⏳ Chờ trả lời${dem('cho') ? ` <span class="rv-badge">${dem('cho')}</span>` : ''}</button>
+        <button class="tab ${tab === 'theo' ? 'on' : ''}" data-act="cxtab" data-id="theo">📌 Cần theo dõi${dem('theo') ? ` <span class="rv-badge">${dem('theo')}</span>` : ''}</button>
+        <button class="tab ${tab === 'xong' ? 'on' : ''}" data-act="cxtab" data-id="xong">✅ Đã xong</button>
+      </div>
+      <div class="dim cx-bot ${botCu ? 'warn' : ''}">${botMs ? (botCu ? '⚠️ Bot chat chưa báo về từ ' + esc(cxGio(botMs)) + ' — nút Gửi sẽ chưa chạy' : '🟢 Bot chat báo về ' + esc(cxGio(botMs))) : '⚠️ Bot chat chưa kết nối với Hub'}
+        · <a href="${SAPO_CHAT}" target="_blank" rel="noopener">Mở hộp chat Sapo ↗</a></div>
+    </div>`;
+  if (cx.err) return dau + `<div class="card"><b class="bad">Không tải được:</b> ${esc(cx.err)}</div>`;
+  if (!cx.luc || (cx.busy && !cx.items.length)) return dau + `<div class="card dim">Đang tải…</div>`;
+  if (!ds.length) return dau + emptyBox(tab === 'cho' ? 'Không có khách nào đang chờ 🎉' : tab === 'theo' ? 'Không còn việc cần theo dõi' : 'Chưa có gì trong 3 ngày qua',
+    tab === 'cho' ? 'Tin chào, cảm ơn… bot đã tự trả lời. Tin nào cần bạn sẽ hiện ở đây.' : '');
+  return dau + `<div class="cx-list">${ds.map(cxCard).join('')}</div>`;
+}
+function cxCard(x){
+  const id = esc(x.conv), l = x.lenh;
+  const tin = (x.tin || []).map(t => `<div class="cx-tin">👤 ${esc(t)}</div>`).join('');
+  const nhan = CX_NHAN[x.hanh_dong] || '';
+  const head = `<div class="cx-top"><b>${esc(x.khach || 'Khách')}</b>
+      <span class="dim">· ${esc(x.kenh)} · ${esc(cxGio(x.tKhach))}</span>${nhan ? `<span class="cx-tag cx-${esc(x.hanh_dong)}">${nhan}</span>` : ''}</div>`;
+  const bao = x.bao_ban ? `<div class="cx-bao">📌 ${esc(x.bao_ban)}</div>` : '';
+  const ghi = x.ghi_chu ? `<div class="dim cx-ghi">${esc(x.ghi_chu)}</div>` : '';
+  if (x.trang === 'cho'){
+    const cho = l && l.trang === 'cho';
+    const val = cho ? l.text : cx.nhap[x.conv] != null ? cx.nhap[x.conv] : (x.tra_loi || '');
+    const tt = cho ? `<div class="cx-st">⏳ Đang chờ bot gửi… (${esc(l.by)})</div>`
+      : l && l.trang === 'loi' ? `<div class="cx-st bad">⚠️ Lần gửi trước không được: ${esc(l.kq || 'lỗi')}</div>` : '';
+    return `<div class="card cx-card">${head}${tin}${bao}${ghi}
+      <textarea class="inp cx-ta" data-cx="${id}" data-no-list data-no-autocap rows="${Math.min(9, Math.max(3, Math.ceil(val.length / 38) + 1))}" ${cho ? 'readonly' : ''}
+        placeholder="Câu trả lời cho khách…">${esc(val)}</textarea>${tt}
+      <div class="btns cx-btns">
+        <button class="btn sm pri" data-act="cxgui" data-id="${id}" ${cho || cx.dang[x.conv] ? 'disabled' : ''}>📤 Gửi cho khách</button>
+        <button class="btn sm" data-act="cxchep" data-id="${id}">📋 Chép</button>
+        <button class="btn sm" data-act="cxxong" data-id="${id}">✅ Đã xử lý</button>
+        <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
+      </div></div>`;
+  }
+  const da = l && l.trang === 'ok' ? `<div class="cx-st">📤 Đã gửi (${esc(l.by)}): ${esc(l.text)}</div>`
+    : x.traLoiLuc ? `<div class="cx-st dim">Đã trả lời trong Sapo · ${esc(cxGio(x.traLoiLuc))}</div>` : '';
+  if (x.trang === 'theo') return `<div class="card cx-card">${head}${tin}${bao}${da}
+      <div class="btns cx-btns">
+        <button class="btn sm pri" data-act="cxxong" data-id="${id}">✅ Xong việc</button>
+        <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
+      </div></div>`;
+  return `<div class="card cx-card cx-xong">${head}${tin}${bao}${da}
+      <div class="dim cx-ghi">Xong ${esc(cxGio(x.xong_at))}${x.xong_by ? ' · ' + esc(x.xong_by) : ''}</div>
+      <div class="btns cx-btns"><button class="btn sm" data-act="cxmo" data-id="${id}">↩ Mở lại</button></div></div>`;
+}
+async function cxLam(conv, act, text){
+  cx.dang[conv] = true; render();
+  try { const r = await Server.chatAct(conv, act, text); if (act === 'gui') delete cx.nhap[conv]; await loadChat(r); return true; }
+  catch(e){ toast(e.message || 'Không được'); return false; }
+  finally { delete cx.dang[conv]; render(); }
+}
+Object.assign(ACTIONS, {
+  cxtab:  id => { ui.cxTab = id; render(); },
+  cxgui:  async id => {
+    const x = cx.items.find(i => i.conv === id); if (!x) return;
+    const t = (cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '').trim();
+    if (!t){ toast('Câu trả lời đang trống'); return; }
+    if (await cxLam(id, 'gui', t)) toast('Đã nhờ bot gửi — vài giây nữa sẽ lên Sapo');
+  },
+  cxchep: async id => {
+    const x = cx.items.find(i => i.conv === id); if (!x) return;
+    const t = cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '';
+    try { await navigator.clipboard.writeText(t); toast('Đã chép câu trả lời'); } catch(e){ toast('Không chép được'); }
+  },
+  cxxong: async id => { if (await cxLam(id, 'xong')) toast('Đã chuyển sang Đã xong'); },
+  cxmo:   async id => { await cxLam(id, 'mo'); }
 });
