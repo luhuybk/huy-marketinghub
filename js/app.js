@@ -1378,7 +1378,7 @@ function messageModal(o){
 
 /* Chép vào bộ nhớ tạm. navigator.clipboard chỉ chạy trên https hoặc
    localhost, nên vẫn phải giữ đường lui cũ. */
-function copyText(text){
+function copyText(text, msg = 'Đã chép tin nhắn'){
   const fallback = () => {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -1388,10 +1388,10 @@ function copyText(text){
     let ok = false;
     try { ok = document.execCommand('copy'); } catch(e){}
     ta.remove();
-    toast(ok ? 'Đã chép tin nhắn' : 'Không chép được — bạn bôi đen rồi chép tay nhé');
+    toast(ok ? msg : 'Không chép được — bạn bôi đen rồi chép tay nhé');
   };
   if (navigator.clipboard && window.isSecureContext){
-    navigator.clipboard.writeText(text).then(() => toast('Đã chép tin nhắn'), fallback);
+    navigator.clipboard.writeText(text).then(() => toast(msg), fallback);
   } else fallback();
 }
 
@@ -6984,7 +6984,8 @@ function cxCard(x){
   const id = esc(x.conv), l = x.lenh;
   const tin = (x.tin || []).map(t => `<div class="cx-tin">👤 ${esc(t)}</div>`).join('');
   const nhan = CX_NHAN[x.hanh_dong] || '';
-  const head = `<div class="cx-top"><b>${esc(x.khach || 'Khách')}</b>
+  const ten = x.khach ? `<button class="cx-ten" data-act="cxten" data-id="${id}" title="Chép tên khách để dán vào ô tìm của Sapo">📋 Chép tên</button>` : '';
+  const head = `<div class="cx-top"><b>${esc(x.khach || 'Khách')}</b>${ten}
       <span class="dim">· ${esc(x.kenh)} · ${esc(cxGio(x.tKhach))}</span>${nhan ? `<span class="cx-tag cx-${esc(x.hanh_dong)}">${nhan}</span>` : ''}</div>`;
   const bao = x.bao_ban ? `<div class="cx-bao">📌 ${esc(x.bao_ban)}</div>` : '';
   const ghi = x.ghi_chu ? `<div class="dim cx-ghi">${esc(x.ghi_chu)}</div>` : '';
@@ -7033,8 +7034,9 @@ Object.assign(ACTIONS, {
     const t = cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '';
     try { await navigator.clipboard.writeText(t); toast('Đã chép câu trả lời'); } catch(e){ toast('Không chép được'); }
   },
+  cxten:  id => { const x = cx.items.find(i => i.conv === id); if (x && x.khach) copyText(x.khach, `Đã chép tên "${x.khach}" — dán vào ô tìm của Sapo`); },
   cxxong: async id => { if (await cxLam(id, 'xong')) toast('Đã chuyển sang Đã xong'); },
   cxmo:   async id => { await cxLam(id, 'mo'); }
 });
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "72e5aba8"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "6971f0a4"]);

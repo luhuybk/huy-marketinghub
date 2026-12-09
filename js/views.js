@@ -7991,4 +7991,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "72e5aba8"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "6971f0a4"]);
