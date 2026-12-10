@@ -1253,6 +1253,33 @@ Nên luật thật nằm trong `pull` và `push`:
 | Xoá | chỉ tài khoản chủ (luật cũ, giữ nguyên) |
 | Cài đặt, Telegram, tài khoản | `requireOwner()` |
 
+### 🛡 Nhân viên sửa phá thì hoàn tác được (10/12/2026)
+
+Nhân viên **không xoá được** gì: `push` chặn mọi dòng `deleted`. Ngoại lệ duy
+nhất là ảnh của bảng xây dựng SP: họ xoá được ảnh **chính mình** tải lên (lỡ
+tải nhầm). `bimg_del` với nhân viên chỉ ẩn ảnh đi, không xoá thật, nên vẫn
+lấy lại được. Ảnh của người khác thì trả 403.
+
+Còn **sửa** thì vẫn phá được, ví dụ xoá trắng tên, giá, chính sách của cả
+loạt bảng. Nên mỗi lần một tài khoản **nhân viên** ghi đè lên một dòng đang
+có, `push` chép bản cũ vào bảng `items_rev` trước khi ghi (xem `revSave` ở
+`api/lib.php`). Áp cho mọi loại dữ liệu, không riêng Xây dựng SP.
+
+- **Gộp lần sửa.** Cùng người sửa cùng một dòng trong vòng 15 phút thì chỉ
+  giữ bản trước lần sửa đầu.
+- **Thời gian giữ.** Bản cũ giữ 90 ngày rồi tự dọn.
+- **Báo sửa hàng loạt.** Một người đè lên từ 40 mục trở lên trong 30 phút thì
+  Telegram (luồng Sản phẩm) báo chủ. Mỗi người tối đa một tin mỗi giờ.
+- **Chỗ hoàn tác.** Vào **Cài đặt → 🛡 Thay đổi của nhân viên**, các thay đổi
+  được nhóm theo người và ngày. Có nút **So sánh** (từng trường: bản cũ và bản
+  đang có), **↩ Hoàn tác** từng mục, và **↩ Hoàn tác cả ngày**.
+- **Hoàn tác làm gì.** Mỗi dòng về bản cũ nhất trong số được chọn, mang dấu
+  giờ mới, nên mọi máy kéo về và thay theo. Bản đang có trước lúc hoàn tác
+  được chép lại (nhóm "↩ Bạn hoàn tác"), nên lỡ tay vẫn hoàn tác ngược được.
+- **Chủ sửa thì không chép.**
+- **Chạy thử.** `serve.js` không có phần này (`rev_list` trả rỗng). Muốn thử
+  thì chạy `php -S` trên bản sao.
+
 **Mỗi tab phải có ô tick riêng.** Tab mới đừng mượn quyền của tab khác. Ngày
 21/11/2026 mới tách: 📈 **Tổng quan QC** (`adtong`) và 🤖 **Bot ROAS giờ**
 (`botgio`). Trước đó cả hai đi theo `adreport`, nên nhân viên chưa được mở bot
