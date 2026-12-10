@@ -5176,6 +5176,89 @@ function usersCard(){
   return h;
 }
 
+/* ============================================================
+   🛡 THAY ĐỔI CỦA NHÂN VIÊN (10/12/2026) — chỉ chủ, ở Cài đặt
+
+   Máy chủ chép bản cũ mỗi lần một tài khoản nhân viên ghi đè lên một dòng
+   (xem revSave ở api/lib.php). Ở đây chủ xem lại theo người × ngày, so bản cũ
+   với bản đang có, và hoàn tác từng mục hay cả ngày của một người.
+   ============================================================ */
+const revV = {days: 7, rows: null, err: '', busy: false, mo: {}};   // mo: nhóm đang mở hết
+const REV_KIND = {builds:'Bảng xây dựng SP', btasks:'Việc · xây dựng SP', bnotes:'Nhật ký bảng', bimgs:'Ảnh · xây dựng SP',
+  bcosts:'Giá vốn phân loại', products:'Sản phẩm', brands:'Thương hiệu', kols:'KOC', bookings:'Booking', clips:'Clip',
+  posts:'Bài đăng', ideas:'Ý tưởng SP', launches:'Hàng mới về', lsteps:'Bước hàng mới về', lmarks:'Hàng mới về · đánh dấu',
+  costs:'Chi phí', costlogs:'Nhật ký chi phí', projects:'Dự án', giasi:'Giá sỉ', keywords:'Từ khoá', kwranks:'Thứ hạng từ khoá',
+  shops:'Gian hàng', adcamps:'Chiến dịch QC', adperiods:'Kỳ QC', addays:'Số QC theo ngày', actions:'Việc QC',
+  spweeks:'Số tuần Shopee', impacts:'Cải tiến SP', statuses:'Trạng thái', templates:'Mẫu tin', orderstats:'Đơn hàng', adfixes:'Sửa QC'};
+const revNgay = at => { const d = new Date(at); return isNaN(d) ? (at || '').slice(0, 10) : d.toLocaleDateString('sv-SE'); };
+const revGio  = at => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleTimeString('vi-VN', {hour:'2-digit', minute:'2-digit'}); };
+/* Nhóm theo người × ngày, mới nhất trước */
+function revNhom(){
+  const g = new Map();
+  (revV.rows || []).forEach(r => {
+    const k = (r.lam === 'hoantac' ? '↩ ' : '') + (r.by || '?') + '|' + revNgay(r.at);
+    if (!g.has(k)) g.set(k, {key: k, by: r.by || '?', ngay: revNgay(r.at), ht: r.lam === 'hoantac', rows: []});
+    g.get(k).rows.push(r);
+  });
+  return [...g.values()];
+}
+/* Còn hoàn tác được: chưa hoàn tác và bản cũ khác bản đang có */
+const revCon = r => !r.undone && !r.giong;
+function revCard(){
+  if (!Server.authed()) return '';
+  if (revV.err) return `<div class="card"><b class="bad">Không đọc được lịch sử sửa.</b>
+    <div class="dim" style="margin-top:6px">${esc(revV.err)}</div>
+    <div class="btns" style="margin-top:10px"><button class="btn sm" data-act="revreload">Thử lại</button></div></div>`;
+  let h = `<div class="explain">Nhân viên <b>không xoá được</b> bảng, việc, sản phẩm hay bất cứ bản ghi nào — máy chủ chặn
+    (riêng ảnh xây dựng SP: chỉ xoá được ảnh chính họ tải lên, và ảnh vẫn giữ lại). Còn <b>sửa</b> thì mỗi lần nhân viên ghi đè,
+    máy chủ giữ lại bản trước đó <b>90 ngày</b> để bạn hoàn tác ở đây. Ai đó sửa từ <b>40 mục</b> trở lên trong 30 phút thì
+    Telegram (luồng Sản phẩm) báo bạn ngay.</div>
+    <div class="btns" style="margin:10px 0">${[1, 7, 30, 90].map(d =>
+      `<button class="btn sm ${revV.days === d ? 'pri' : ''}" data-act="revdays" data-id="${d}">${d === 1 ? 'Hôm nay' : d + ' ngày'}</button>`).join('')}
+      <button class="btn sm" data-act="revreload">↻ Tải lại</button></div>`;
+  if (revV.rows === null) return h + `<div class="card dim">Đang đọc…</div>`;
+  const nh = revNhom();
+  if (!nh.length) return h + `<div class="card dim">Không có thay đổi nào của nhân viên trong ${revV.days === 1 ? 'hôm nay' : revV.days + ' ngày qua'}.</div>`;
+  return h + nh.map(g => {
+    const con = g.rows.filter(revCon);
+    return `<div class="card rev-g">
+      <div class="rev-hd"><div class="grow"><b>${g.ht ? '↩ Bạn hoàn tác' : '👤 ' + esc(g.by)}</b>
+        <span class="dim"> · ${fmtDate(g.ngay)} · ${g.rows.length} ${g.ht ? 'mục' : 'thay đổi'}</span></div>
+        ${!g.ht && con.length ? `<button class="btn sm dngr" data-act="revundoday" data-id="${esc(g.key)}">↩ Hoàn tác cả ngày (${con.length})</button>` : ''}</div>
+      <div class="list">` + (revV.mo[g.key] ? g.rows : g.rows.slice(0, 8)).map(r => {
+        const loai = REV_KIND[r.kind] || r.kind;
+        const ten = r.tenCu && r.ten && r.tenCu !== r.ten ? esc(r.tenCu) + ' → ' + esc(r.ten) : esc(r.ten || r.tenCu || r.item);
+        const chip = r.undone ? '<span class="chip ok">đã hoàn tác</span>'
+          : r.giong ? '<span class="chip">giống bản đang có</span>'
+          : r.xoa ? '<span class="chip bad">đã bị xoá</span>'
+          : r.lam === 'xoa' ? '<span class="chip bad">xoá</span>' : '';
+        return `<div class="li rev-li">
+          <span class="dim nw" style="min-width:42px">${revGio(r.at)}</span>
+          <div class="grow"><div class="li-t">${ten} ${chip}</div>
+            <div class="li-s">${esc(loai)}${r.khac && r.khac.length && !r.giong ? ' · đổi: ' + esc(r.khac.join(', ')) : ''}</div></div>
+          <div class="btns nw"><button class="btn sm" data-act="revcmp" data-id="${r.id}">So sánh</button>
+            ${revCon(r) ? `<button class="btn sm" data-act="revundo" data-id="${r.id}">↩ Hoàn tác</button>` : ''}</div>
+        </div>`;
+      }).join('') + `</div>${g.rows.length > 8 ? `<div class="btns" style="margin-top:6px"><button class="btn sm" data-act="revmo" data-id="${esc(g.key)}">${
+        revV.mo[g.key] ? 'Thu gọn' : 'Xem thêm ' + (g.rows.length - 8) + ' thay đổi'}</button></div>` : ''}</div>`;
+  }).join('');
+}
+/* Hộp so sánh: từng trường khác nhau, bản cũ (trước khi sửa) và bản đang có */
+function revCmpHtml(d){
+  const v = x => { const s = x === undefined ? '—' : typeof x === 'string' ? x : JSON.stringify(x, null, 1);
+    return esc(s.length > 1200 ? s.slice(0, 1200) + '…' : s); };
+  const a = d.cu || {}, b = d.nay || {};
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter(k => !['updatedAt', 'by', 'id', 'deleted'].includes(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  let h = `<div class="dim" style="margin-bottom:8px">${esc(REV_KIND[d.kind] || d.kind)} · bản cũ là lúc trước khi
+    <b>${esc(d.by || '?')}</b> sửa (${esc(new Date(d.at).toLocaleString('vi-VN'))}).</div>`;
+  if (d.cuXoa !== d.nayXoa) h += `<div class="explain warn">${d.nayXoa ? 'Bản ghi này đang bị xoá — hoàn tác sẽ lấy nó lại.' : 'Bản cũ là bản đã xoá.'}</div>`;
+  if (!keys.length) return h + `<div class="dim">Nội dung giống hệt bản đang có.</div>`;
+  return h + `<table class="tbl rev-tbl"><thead><tr><th>Trường</th><th>Bản cũ</th><th>Đang có</th></tr></thead><tbody>` +
+    keys.map(k => `<tr><td class="nw"><b>${esc(k)}</b></td><td><pre>${v(a[k])}</pre></td><td><pre>${v(b[k])}</pre></td></tr>`).join('') +
+    `</tbody></table>`;
+}
+
 /* ---- file dữ liệu đang nằm ở đâu ----
    Đây là thẻ trả lời cho một câu đã làm mất dữ liệu thật: "cập nhật code
    xong có còn dữ liệu không". Nằm trong public_html thì có, vì cập nhật
@@ -5313,6 +5396,13 @@ function viewSettings(){
   h += sectionTitle('Người dùng', usersCfg
     ? `<span class="dim">${usersCfg.length} tài khoản</span>` : '');
   h += usersCard();
+
+  /* ---- 🛡 thay đổi của nhân viên ---- */
+  if (Server.authed() && isOwner()){
+    const nRev = (revV.rows || []).filter(r => r.lam !== 'hoantac' && revCon(r)).length;
+    h += sectionTitle('🛡 Thay đổi của nhân viên', nRev ? `<span class="chip warn">${nRev} hoàn tác được</span>` : '');
+    h += revCard();
+  }
 
   /* ---- nhận số liệu quảng cáo tự động ---- */
   h += sectionTitle('Nhận số liệu quảng cáo tự động', ingCfg && ingCfg.devices.some(d => d.ok)
@@ -7991,4 +8081,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "7c285c59"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "6b706f7c"]);
