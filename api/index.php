@@ -399,9 +399,6 @@ switch ($action) {
        ẩn nút, vì nút ẩn thì vẫn gọi thẳng vào địa chỉ này được. */
     $mayDelete = roleOf() === 'owner';
     $u = currentUser();
-    /* 🛡 nhân viên ghi đè thì chép bản cũ trước (xem revSave ở lib.php) */
-    if (!$mayDelete) revTables($pdo);
-    $revMoi = 0;
 
     $saved = 0; $skipped = 0; $blockedRows = [];
     $pdo->beginTransaction();
@@ -425,7 +422,7 @@ switch ($action) {
         /* Và không được đổi một dòng đang thuộc quyền người khác thành của
            mình — đọc bản đang có trên máy chủ để xét, chứ không tin vào bản
            vừa gửi lên. */
-        $old = $pdo->prepare('SELECT data, updated_at, deleted FROM items WHERE kind = ? AND item_id = ?');
+        $old = $pdo->prepare('SELECT data FROM items WHERE kind = ? AND item_id = ?');
         $old->execute([$kind, $id]);
         if ($oRow = $old->fetch()) {
           if (!khMayRow($u, $kind, json_decode((string)$oRow['data'], true), true)) {
@@ -434,12 +431,7 @@ switch ($action) {
           }
         }
 
-        /* Ngoại lệ duy nhất: nhân viên xoá được ẢNH chính mình tải lên (lỡ tải
-           nhầm). Ảnh người khác, bảng, việc… vẫn chỉ chủ xoá. Cái ảnh vẫn còn
-           trên máy chủ (bimg_del không xoá thật cho nhân viên) nên hoàn tác được. */
-        $xoaAnhMinh = $del && !$mayDelete && $kind === 'bimgs' && isset($oRow) && $oRow && !$oRow['deleted']
-          && (string)((json_decode((string)$oRow['data'], true) ?: [])['byName'] ?? '') === (string)($u['name'] ?? '-');
-        if ($del && !$mayDelete && !$xoaAnhMinh) {
+        if ($del && !$mayDelete) {
           /* Trả về ĐÚNG dòng nào bị chặn, không phải chỉ số lượng — máy gọi
              cần biết để kéo lại bản thật, nếu không nó sẽ tưởng đã xoá xong
              và hai bên lệch nhau vĩnh viễn. */
@@ -450,14 +442,10 @@ switch ($action) {
         $sel->execute([$kind, $id]);
         $cur = $sel->fetch();
         if (!$cur)                          { $ins->execute([$kind, $id, $json, $upAt, $del]); $saved++; }
-        elseif ($cur['updated_at'] < $upAt) {
-          if (!$mayDelete && $oRow && revSave($pdo, $u, $kind, $id, $oRow, $del ? 'xoa' : 'sua')) $revMoi++;
-          $upd->execute([$json, $upAt, $del, $kind, $id]); $saved++;
-        }
+        elseif ($cur['updated_at'] < $upAt) { $upd->execute([$json, $upAt, $del, $kind, $id]); $saved++; }
         else                                { $skipped++; }
       }
       $pdo->commit();
-      if (!$mayDelete) { try { revSau($pdo, $u, $revMoi); } catch (Throwable $e) {} }
     } catch (Throwable $e) {
       $pdo->rollBack();
       fail('Ghi dữ liệu lỗi', 500);
@@ -567,34 +555,8 @@ switch ($action) {
   }
   case 'bimg_del': {
     requirePerm('build');
-    $iid = (string)($in['id'] ?? '');
-    /* Chủ xoá thật. Nhân viên chỉ "xoá" được ảnh chính mình tải lên, và cái
-       ảnh vẫn giữ trên máy chủ — để chủ hoàn tác được (🛡 Thay đổi của nhân viên). */
-    if (roleOf() === 'owner') { imgDel($iid); out(['ok' => true]); }
-    $st = imgDb()->prepare('SELECT by_name FROM img WHERE id = ?');
-    $st->execute([$iid]);
-    $r = $st->fetch();
-    if ($r && (string)$r['by_name'] !== (string)(currentUser()['name'] ?? '-'))
-      fail('Ảnh này do người khác tải lên — chỉ chủ xoá được.', 403);
+    imgDel((string)($in['id'] ?? ''));
     out(['ok' => true]);
-  }
-  /* ---- 🛡 Thay đổi của nhân viên — chỉ chủ (xem revSave ở lib.php) ---- */
-  case 'rev_list': {
-    requireOwner();
-    out(['ok' => true, 'rows' => revList((int)($in['days'] ?? 14)), 'keep' => REV_KEEP_DAYS]);
-  }
-  case 'rev_get': {
-    requireOwner();
-    $r = revGet((int)($in['id'] ?? 0));
-    if (!$r) fail('Không còn bản này.', 404);
-    out(['ok' => true] + $r);
-  }
-  case 'rev_undo': {
-    requireOwner();
-    $ids = $in['ids'] ?? [];
-    if (!is_array($ids) || !$ids) fail('Chưa chọn thay đổi nào.');
-    if (count($ids) > 800) fail('Quá nhiều trong một lần.', 413);
-    out(['ok' => true, 'n' => revUndo($ids, currentUser() ?? [])]);
   }
   /* Tần suất quét sâu của một gian hàng (0 = không quét sâu) */
   case 'rival_shop_save': {
