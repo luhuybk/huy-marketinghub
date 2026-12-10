@@ -2386,6 +2386,17 @@ function botSave(array $in): array {
     botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
                 max(1, (int)($in['lan'] ?? 1)));
     $r['canh'] = true;
+  } elseif ($do === 'fsale_ban') {
+    /* số bán từng Flash Sale tính từ file đơn (VPS fs_ban.py) — gộp theo mã FS, giữ 300 cái mới nhất */
+    $shop = botTxt($in['shop'] ?? '', 120);
+    if ($shop === '' || !is_array($in['rows'] ?? null)) return ['error' => 'Thiếu gian hàng hoặc số bán.'];
+    $all = kvGet('fs_ban', []) ?: [];
+    $cu = $all[$shop] ?? [];
+    foreach ($in['rows'] as $id => $v) if (is_array($v)) $cu[(string)$id] = $v;
+    uasort($cu, fn($a, $b) => strcmp((string)($a['tu'] ?? ''), (string)($b['tu'] ?? '')));
+    $all[$shop] = array_slice($cu, -300, null, true);
+    kvSet('fs_ban', $all);
+    $r['fsban'] = count($in['rows']);
   } elseif ($do === 'fsale_ds') {
     /* danh sách Flash Sale đang có trên Shopee (VPS fs.js theo-doi, mỗi giờ) → trang ⚡ Flash Sale */
     $shop = botTxt($in['shop'] ?? '', 120);
@@ -2441,7 +2452,7 @@ function botFsale(array $in): array {
 }
 /* Trang ⚡ Flash Sale: đề xuất mới nhất + danh sách đang có trên Shopee, mỗi shop */
 function fsView(): array {
-  return ['dx' => kvGet('fs_dexuat', []) ?: new stdClass(), 'ds' => kvGet('fs_ds', []) ?: new stdClass()];
+  return ['dx' => kvGet('fs_dexuat', []) ?: new stdClass(), 'ds' => kvGet('fs_ds', []) ?: new stdClass(), 'ban' => kvGet('fs_ban', []) ?: new stdClass()];
 }
 /* Telegram giới hạn 4096 ký tự/tin → cắt theo dòng, dòng đầu in đậm */
 function botFsaleChia(string $text): array {
