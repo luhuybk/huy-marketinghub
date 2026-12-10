@@ -1679,3 +1679,18 @@ tr.rv-dang{background:var(--bg3)}
 .ba-nut{display:flex;gap:8px;justify-content:center;margin:16px 0 8px;flex-wrap:wrap}
 .btn.ba-ok{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:650}
 .ba-ghi{font-size:11.5px}
+
+/* 🛡 Thay đổi của nhân viên (Cài đặt) */
+.rev-g{padding:10px 12px}
+.rev-hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.rev-li{align-items:center;gap:8px}
+.rev-li .btns{flex-wrap:nowrap}
+.tbl.rev-tbl{table-layout:fixed;width:100%;min-width:0}
+.tbl.rev-tbl td{vertical-align:top}
+.tbl.rev-tbl th:first-child,.tbl.rev-tbl td:first-child{width:110px}
+.tbl.rev-tbl pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px;max-height:220px;overflow:auto}
+@media (max-width:640px){
+  .rev-li{flex-wrap:wrap}
+  .rev-li .btns{width:100%;justify-content:flex-end}
+  .tbl.rev-tbl th:first-child,.tbl.rev-tbl td:first-child{width:70px}
+}

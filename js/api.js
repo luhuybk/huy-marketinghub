@@ -262,6 +262,10 @@ const Server = (() => {
   const bimgUp  = (build, data) => call('bimg_up', {build, data});
   const bimgDel = id            => call('bimg_del', {id});
   const imgUrl  = id            => 'api/img.php?id=' + encodeURIComponent(id);
+  /* 🛡 thay đổi của nhân viên — chỉ chủ */
+  const revList = days => call('rev_list', {days});
+  const revGet  = id   => call('rev_get', {id});
+  const revUndo = ids  => call('rev_undo', {ids});
 
   const users     = ()  => call('users_list');
   /* Chỉ tên, ai đăng nhập cũng gọi được — cần để giao việc cho một người. */
@@ -271,7 +275,7 @@ const Server = (() => {
 
   return {probe, login, logout, logoutAll, pull, push, pushBeacon, stats,
           tgGet, tgSave, tgTest, tgReport, tgHook, remind, ingestList, ingestSet,
-          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, chatList, chatAct, adTgUp, rvNhac, adTgMute, botView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
+          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, revList, revGet, revUndo, chatList, chatAct, adTgUp, rvNhac, adTgMute, botView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
           users, userNames, userSave, userDel, takeWhoChanged, notePerms,
           available, authed, state, role, isOwner, name, perms, may, call};
 })();
@@ -373,4 +377,4 @@ const Gate = (() => {
 })();
 window.Gate = Gate;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "3a15bfb5"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "6b706f7c"]);
