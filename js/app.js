@@ -21,6 +21,7 @@ const NAV = [
   {id:'adreport', icon:'📊',label:'Báo cáo Ads',  perm:'adreport'},
   {id:'adtong',   icon:'📈',label:'Tổng quan QC', perm:'adtong'},
   {id:'botgio',   icon:'🤖',label:'Bot ROAS giờ', perm:'botgio'},
+  {id:'fsale',    icon:'⚡',label:'Flash Sale',   perm:'botgio'},
   {id:'chat',     icon:'💬',label:'Tin khách',    perm:'chat'},
   {id:'keywords', icon:'🔎',label:'Đánh từ khoá',  perm:'keywords'},
   {id:'rival',    icon:'🎯',label:'Theo dõi đối thủ', perm:'rival'},
@@ -41,7 +42,7 @@ const TITLES = {today:'Hôm nay', dash:'Tổng quan', pipeline:'Booking', kols:'
                 ads:'Shopee Ads', improve:'Cải thiện sản phẩm',
                 newprod:'Xây dựng sản phẩm mới', compare:'So sánh kênh', resources:'Tài nguyên',
                 review:'Cần bạn duyệt', settings:'Cài đặt', kol:'Hồ sơ KOC', product:'Sản phẩm',
-                sp:'Sức khoẻ trên Shopee', adreport:'Báo cáo quảng cáo', botgio:'Bot ROAS theo giờ', adtong:'Tổng quan quảng cáo',
+                sp:'Sức khoẻ trên Shopee', adreport:'Báo cáo quảng cáo', botgio:'Bot ROAS theo giờ', fsale:'Flash Sale của Shop', adtong:'Tổng quan quảng cáo',
                 adcamp:'Chiến dịch', keywords:'Đánh top từ khoá', kw:'Dự án từ khoá',
                 cost:'Tính chi phí', costsp:'Chi phí sản phẩm', pj:'Dự án',
                 launch:'Hàng mới về', rival:'Theo dõi đối thủ', build:'Bảng xây dựng sản phẩm', giasi:'Bảng giá sỉ',
@@ -138,6 +139,7 @@ function render(){
       case 'adreport': ensureBot(); html = viewAdReport(); break;
       case 'botgio':   ensureBot(); html = viewBotPage(); break;
       case 'adtong':   ensureAdTong(); html = viewAdTong(); break;
+      case 'fsale':    ensureFs(); html = viewFsale(); break;
       case 'adcamp':   html = viewAdcamp(route.id); break;
       case 'keywords': html = viewKeywords(); break;
       case 'rival':    ensureRival(); html = viewRival(); break;
@@ -1573,6 +1575,15 @@ function ensureAdTong(lamMoi){
   Server.adRadar().then(r => { atv.data = r; atv.err = ''; })
     .catch(e => { atv.err = e.message || 'lỗi không rõ'; })
     .finally(() => { atv.busy = false; if (route.page === 'adtong') render(); });
+}
+/* ⚡ Flash Sale: VPS gửi đề xuất mỗi chiều + danh sách mỗi giờ → 5 phút hỏi lại là đủ */
+function ensureFs(lamMoi){
+  if (route.page !== 'fsale' || !window.Server || !Server.authed() || !may('botgio')) return;
+  if (fsv.busy || (!lamMoi && fsv.luc && Date.now() - fsv.luc < 5 * 6e4)) return;
+  fsv.busy = true; fsv.luc = Date.now();
+  Server.fsView().then(r => { fsv.data = r; fsv.err = ''; })
+    .catch(e => { fsv.err = e.message || 'lỗi không rõ'; })
+    .finally(() => { fsv.busy = false; if (route.page === 'fsale') render(); });
 }
 /* Hộp chi tiết một chiến dịch: biểu đồ + mốc cải tiến, nằm riêng ngoài bảng cho dễ đọc */
 function atMoChiTiet(key){
@@ -5597,6 +5608,9 @@ const ACTIONS = {
   adissue:     id => { ui.adIssue = id || ''; ui.adOnlyBad = false; render(); },
   adonlybad:  (id) => { ui.adOnlyBad = id ? id === 'on' : !ui.adOnlyBad; ui.adIssue = ''; render(); },
   botreload:   () => { ensureBot(true); toast('Đang tải lại…'); },
+  fsreload:    () => { ensureFs(true); toast('Đang tải lại…'); },
+  fstab:       id => { fsv.tab = ['sap','dang','xong'].includes(id) ? id : 'sap'; fsv.mo = ''; render(); },
+  fsmo:        id => { fsv.mo = fsv.mo === id ? '' : id; render(); },
   /* ---- 📈 Tổng quan QC ---- */
   atreload: () => { ensureAdTong(true); toast('Đang tải lại…'); },
   atshop:   id => { ui.atShop = id || ''; ui.atOpen = ''; render(); },

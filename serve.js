@@ -736,6 +736,11 @@ function api(req, res, body){
       return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
     }
     /* Bot ROAS theo giờ — xem botView()/botPause() */
+    case 'fs_view': {
+      if (!need()) return;
+      if (!khMay(me, 'botgio')) return fail('Tài khoản này chưa được mở trang Flash Sale.', 403);
+      return send({ok:true, dx:kvGet('fs_dexuat', {}) || {}, ds:kvGet('fs_ds', {}) || {}});
+    }
     case 'bot_view': {
       if (!need()) return;
       if (!khMay(me, 'botgio')) return fail('Tài khoản này chưa được mở Bot ROAS giờ.', 403);
@@ -1681,6 +1686,12 @@ function botSave(inp){
     const tu = botTxt(inp.tu, 30);
     botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
     r.canh = true;
+  } else if (dd === 'fsale_ds'){
+    const shop = botTxt(inp.shop, 120);
+    if (!shop || !Array.isArray(inp.rows)) return {error:'Thiếu gian hàng hoặc danh sách.'};
+    const all = kvGet('fs_ds', {}) || {};
+    all[shop] = {at:now, rows:inp.rows.slice(0, 300)}; kvSet('fs_ds', all);
+    r.fsds = all[shop].rows.length;
   } else if (dd === 'fsale'){
     /* 10/12/2026: đề xuất Flash Sale — như botFsale() trong lib.php */
     const o = botFsale(inp);

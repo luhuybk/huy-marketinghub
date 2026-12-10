@@ -2386,6 +2386,14 @@ function botSave(array $in): array {
     botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
                 max(1, (int)($in['lan'] ?? 1)));
     $r['canh'] = true;
+  } elseif ($do === 'fsale_ds') {
+    /* danh sách Flash Sale đang có trên Shopee (VPS fs.js theo-doi, mỗi giờ) → trang ⚡ Flash Sale */
+    $shop = botTxt($in['shop'] ?? '', 120);
+    if ($shop === '' || !is_array($in['rows'] ?? null)) return ['error' => 'Thiếu gian hàng hoặc danh sách.'];
+    $all = kvGet('fs_ds', []) ?: [];
+    $all[$shop] = ['at' => $now, 'rows' => array_slice($in['rows'], 0, 300)];
+    kvSet('fs_ds', $all);
+    $r['fsds'] = count($all[$shop]['rows']);
   } elseif ($do === 'fsale') {
     /* 10/12/2026: đề xuất Flash Sale của Shop (VPS fs/fs.js) — lưu + gửi luồng Telegram Shopee Ads, mỗi shop+ngày một lần */
     $o = botFsale($in);
@@ -2430,6 +2438,10 @@ function botFsale(array $in): array {
   $all[$shop] = $rec;
   kvSet('fs_dexuat', $all);
   return ['fsale' => true, 'tg' => $daGui ? 'đã gửi trước' : ($rec['tgErr'] ?? 'ok')];
+}
+/* Trang ⚡ Flash Sale: đề xuất mới nhất + danh sách đang có trên Shopee, mỗi shop */
+function fsView(): array {
+  return ['dx' => kvGet('fs_dexuat', []) ?: new stdClass(), 'ds' => kvGet('fs_ds', []) ?: new stdClass()];
 }
 /* Telegram giới hạn 4096 ký tự/tin → cắt theo dòng, dòng đầu in đậm */
 function botFsaleChia(string $text): array {
