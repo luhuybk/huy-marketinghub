@@ -461,7 +461,7 @@ function api(req, res, body){
           rows.push({kind:r.kind, item_id:r.item_id, data, updated_at:r.updated_at, deleted:!!r.deleted});
         }
         return send({ok:true, now:iso(), cursor, reset, more: raw.length >= PULL_LIMIT, checked: raw.length, rows,
-                     role:role(), name:me.name || '', perms:khPerms(me)});
+                     role:role(), name:me.name || '', perms:khPerms(me), botAlert:botAlertFor(me)});
       }
       const raw = db().prepare(`SELECT kind, item_id, data, updated_at, deleted FROM items
                                 WHERE updated_at >= ? ORDER BY updated_at ASC LIMIT ${PULL_LIMIT}`)
@@ -1666,10 +1666,90 @@ function botSave(inp){
     const o = botOstat(shop, inp.rec);
     if (o.error) return o;
     Object.assign(r, o);
+  } else if (dd === 'canh'){
+    /* 10/12/2026: bot tự báo lượt hỏng — như botAlert* trong lib.php */
+    if (!['dangxuat', 'hong'].includes(inp.loai)) return {error:'Loại báo động lạ.'};
+    const tu = botTxt(inp.tu, 30);
+    botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
+    r.canh = true;
   } else if (dd !== 'cfg') return {error:'Không hiểu yêu cầu.'};
+  if (dd === 'state' && !inp.loi) botAlertXong();
   const cuSeen = kvGet('bot_seen', null);   // okAt = lần cuối gửi được số Shopee (state/ads) — như lib.php
   kvSet('bot_seen', {at:now, ver:botTxt(inp.ver, 30), do:dd, okAt: ['state', 'ads'].includes(dd) ? now : (cuSeen && cuSeen.okAt) || null});
   return Object.assign(r, {cfg:botCfg()});
+}
+/* 🚨 Báo động bot QC — bản Node của botAlert* trong api/lib.php (đọc chú thích bên đó).
+   Máy thử KHÔNG gửi Telegram thật (dev.sqlite có thể chứa mã bot thật): chỉ in ra console,
+   trừ khi chạy với KH_TG_THAT=1. */
+const BOT_IM_PHUT = 20, BOT_NHAC_GIO = 2;
+const botAlertChin = a => !!(a && a.loai && (a.loai !== 'hong' || (a.lan | 0) >= 3));
+function botAlertLau(tu){
+  const t = Date.parse(tu) || Date.now(), p = Math.max(0, Math.round((Date.now() - t) / 6e4));
+  const lau = p >= 1440 ? Math.floor(p / 1440) + ' ngày ' + Math.floor(p % 1440 / 60) + ' giờ'
+            : p >= 60 ? Math.floor(p / 60) + ' giờ ' + (p % 60) + ' phút' : p + ' phút';
+  const d = new Date(t + 7 * 36e5), z = n => String(n).padStart(2, '0');
+  return [lau, z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) + ' ' + z(d.getUTCDate()) + '/' + z(d.getUTCMonth() + 1)];
+}
+function botAlertText(a, nhac){
+  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT — bot QC đã dừng', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng — không gửi được số về Hub'}[a.loai] || 'Bot QC hỏng';
+  const cach = {dangxuat:'Nhờ Claude mở màn hình VPS (noVNC) rồi tự đăng nhập lại tài khoản phụ Shopee.', hong:'Nhờ Claude xem bot.log trên VPS.',
+                im:'VPS hoặc trình duyệt bot có thể đã tắt / treo — nhờ Claude kiểm tra VPS.'}[a.loai] || '';
+  const [lau, gio] = botAlertLau(a.tu);
+  return (nhac ? '⏰ <b>Nhắc lại: ' : '🚨 <b>') + tgEsc(ten) + '</b>' +
+    '\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì.' +
+    '\nTừ ' + gio + ' (đã ' + lau + ')' + ((a.lan | 0) > 0 ? ' · ' + (a.lan | 0) + ' lượt hỏng' : '') +
+    (a.ly ? '\nLỗi: ' + tgEsc(a.ly) : '') + '\n👉 ' + cach;
+}
+function botAlertTg(text){
+  const c = tgConfig();
+  if (!c.token) return 'chưa có mã bot Telegram';
+  const [chat, topic] = tgTarget(c, 'ads');
+  if (!chat) return 'chưa có chat id';
+  if (process.env.KH_TG_THAT !== '1'){ console.log('[Telegram giả → ' + chat + ']\n' + text); return ''; }
+  tgSend(c.token, chat, text, topic).then(([ok, m]) => { if (!ok) console.log('Telegram báo động hỏng:', m); });
+  return '';
+}
+function botAlertNhac(){
+  const a = kvGet('bot_alert', null);
+  if (!botAlertChin(a)) return;
+  if (a.tg && Date.now() - Date.parse(a.tg) < BOT_NHAC_GIO * 36e5) return;
+  a.tg = botIso(); a.tgN = (a.tgN | 0) + 1; delete a.tgErr;
+  kvSet('bot_alert', a);
+  const e = botAlertTg(botAlertText(a, a.tgN > 1));
+  if (e){ a.tgErr = e; a.tg = new Date(Date.now() - BOT_NHAC_GIO * 36e5 + 6e5).toISOString().slice(0, 19) + 'Z'; kvSet('bot_alert', a); }
+}
+function botAlertSet(loai, ly, tu, lan){
+  const now = botIso();
+  let a = kvGet('bot_alert', null);
+  if (!a || !a.loai){
+    const cu = kvGet('bot_alert_cu', null);
+    a = (cu && tu != null && cu.tu === tu) ? cu : {id:crypto.randomBytes(4).toString('hex'), tu:tu || now, tg:null, tgN:0};
+  }
+  Object.assign(a, {loai, ly, lan, at:now});
+  if (tu != null && loai !== 'im') a.tu = tu;
+  kvSet('bot_alert', a);
+  botAlertNhac();
+}
+function botAlertXong(){
+  const a = kvGet('bot_alert', null);
+  if (!a || !a.loai) return;
+  kvSet('bot_alert', null); kvSet('bot_alert_cu', a);
+  if (a.tg && !a.tgErr){ const [lau, gio] = botAlertLau(a.tu);
+    botAlertTg('✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn ' + lau + ' (từ ' + gio + '). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.'); }
+}
+function botAlertKiemIm(){
+  const s = kvGet('bot_seen', null);
+  if (!s || !s.okAt || botCfg().paused) return;
+  if (Date.now() - Date.parse(s.okAt) < BOT_IM_PHUT * 6e4) return;
+  const a = kvGet('bot_alert', null);
+  if (botAlertChin(a)){ botAlertNhac(); return; }
+  botAlertSet('im', (a && a.ly) || '', (a && a.tu) || s.okAt, 0);
+}
+function botAlertFor(u){
+  if (!khMay(u, 'botgio')) return null;
+  try { botTables(); botAlertKiemIm(); } catch(e){}
+  const a = kvGet('bot_alert', null);
+  return botAlertChin(a) ? {id:String(a.id), loai:a.loai, ly:a.ly || '', tu:a.tu || '', lan:a.lan | 0} : null;
 }
 function botView(){
   botTables();

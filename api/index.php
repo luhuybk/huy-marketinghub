@@ -348,7 +348,9 @@ switch ($action) {
       }
       out(['ok' => true, 'rows' => $rows, 'cursor' => $cursor, 'reset' => $reset,
            'more' => count($raw) >= PULL_LIMIT, 'now' => gmdate('c'), 'checked' => count($raw),
-           'role' => roleOf(), 'name' => $u['name'] ?? '', 'perms' => khPerms($u)]);
+           'role' => roleOf(), 'name' => $u['name'] ?? '', 'perms' => khPerms($u),
+           /* 🚨 bot QC hỏng → popup che mọi trang (js botAlertPop) */
+           'botAlert' => (function () use ($u) { try { return botAlertFor($u); } catch (Throwable $e) { return null; } })()]);
     }
     /* Đường cũ theo mốc giờ — chỉ còn cho bản app cũ đang nằm trong bộ nhớ
        đệm của máy nào đó; lần mở sau nó tự lên bản mới. */

@@ -384,6 +384,52 @@ function hoiOk(title, text, ok = 'Đồng ý', nguy = false){
 }
 function closeAllModals(){ $$('#modals .modal').forEach(m => m.remove()); }
 
+/* 🚨 Báo động bot QC (10/12/2026). 8/12 Shopee trên VPS bị đăng xuất, bot đứng im gần 2 ngày mà chỉ có
+   dải đỏ trong trang Bot giờ. Giờ mỗi lần đồng bộ (pull, ~45 giây/lần) máy chủ gửi kèm `botAlert`
+   (botAlertFor trong api/lib.php, chỉ người có quyền Bot giờ) → hộp che MỌI trang, phải bấm mới dùng tiếp.
+   Bấm "Đã biết" thì nhớ theo id đợt hỏng; bot vẫn hỏng thì BA_LAI giờ sau hiện lại. Hết hỏng → tự gỡ. */
+const BA_KEY = 'kolhub.botAlertAck', BA_LAI = 2;
+function botAlertPop(a){
+  let el = document.getElementById('botAlert');
+  let ack = {}; try { ack = JSON.parse(localStorage.getItem(BA_KEY) || '{}') || {}; } catch(e){}
+  if (!a || (ack.id === a.id && Date.now() - (ack.at || 0) < BA_LAI * 36e5)){ if (el) el.remove(); return; }
+  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng, không gửi số về Hub'}[a.loai] || 'Bot QC hỏng';
+  const cach = {dangxuat:'Nhờ Claude mở màn hình VPS (noVNC) rồi tự đăng nhập lại tài khoản phụ Shopee.',
+                hong:'Nhờ Claude xem nhật ký bot (bot.log) trên VPS.',
+                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Nhờ Claude kiểm tra VPS.'}[a.loai] || '';
+  const t = Date.parse(a.tu) || Date.now(), p = Math.max(0, Math.round((Date.now() - t) / 6e4));
+  const lau = p >= 1440 ? Math.floor(p / 1440) + ' ngày ' + Math.floor(p % 1440 / 60) + ' giờ'
+            : p >= 60 ? Math.floor(p / 60) + ' giờ ' + (p % 60) + ' phút' : p + ' phút';
+  const d = new Date(t), z = n => String(n).padStart(2, '0');
+  const html = `<div class="ba-box" role="alertdialog" aria-modal="true" aria-labelledby="baTen">
+      <div class="ba-ic">🚨</div>
+      <div class="ba-ten" id="baTen">${esc(ten)}</div>
+      <div class="ba-sub">Bot QC đã dừng. Mục tiêu ROAS và ngân sách đang <b>đứng yên</b>, không được chỉnh theo giờ.</div>
+      <div class="ba-kv"><span>Từ</span><b>${z(d.getHours())}:${z(d.getMinutes())} ${z(d.getDate())}/${z(d.getMonth() + 1)}</b><span class="dim">· đã ${esc(lau)}${a.lan ? ' · ' + a.lan + ' lượt hỏng' : ''}</span></div>
+      ${a.ly ? `<div class="ba-ly">${esc(a.ly)}</div>` : ''}
+      <div class="ba-cach">👉 ${esc(cach)}</div>
+      <div class="ba-nut">
+        ${may('botgio') ? '<button class="btn" data-ba="xem">Xem Bot giờ</button>' : ''}
+        <button class="btn ba-ok" data-ba="ok">Đã biết, dùng tiếp</button>
+      </div>
+      <div class="ba-ghi dim">Đã gửi Telegram. Chưa sửa xong thì ${BA_LAI} giờ sau hộp này hiện lại.</div>
+    </div>`;
+  if (!el){
+    el = document.createElement('div'); el.id = 'botAlert'; el.className = 'ba-wrap';
+    document.body.appendChild(el);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-ba]'); if (!b) return;
+      try { localStorage.setItem(BA_KEY, JSON.stringify({id:el.dataset.id, at:Date.now()})); } catch(_){}
+      el.remove();
+      if (b.dataset.ba === 'xem') go('botgio');
+    });
+  }
+  /* vẽ lại chỉ khi nội dung đổi — đừng cướp tiêu điểm mỗi 45 giây */
+  if (el.dataset.html !== html){ el.dataset.html = html; el.innerHTML = html; setTimeout(() => { const b = el.querySelector('[data-ba="ok"]'); if (b) b.focus(); }, 60); }
+  el.dataset.id = a.id;
+}
+window.botAlertPop = botAlertPop;
+
 /* ---------------- biểu mẫu ----------------
    Khai báo trường là xong; đọc/ghi giá trị theo đường dẫn có dấu chấm
    ("cost.fee") nên biểu mẫu phẳng vẫn ghi được vào bản ghi lồng nhau. */

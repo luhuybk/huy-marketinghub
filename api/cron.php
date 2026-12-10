@@ -38,6 +38,10 @@ if (!hash_equals($want, $key)) {
   done('Sai khoá.');
 }
 
+/* 🚨 bot QC im lặng quá 20 phút → Telegram (botAlertKiemIm trong lib.php). Chạy TRƯỚC công tắc
+   "bật nhắc": báo động bot không phụ thuộc lịch nhắc việc. */
+try { botAlertKiemIm(); } catch (Throwable $e) {}
+
 $c = tgConfig();
 if (!$c['enabled'])       done('Đang tắt nhắc.');
 if ($c['token'] === '')   done('Chưa đặt mã bot.');
