@@ -994,6 +994,79 @@ function viewBotPage(){
     <button class="btn" data-act="botreload">↻ Tải lại</button></div>` + viewAdBot();
 }
 
+/* ============================================================
+   ⚡ FLASH SALE CỦA SHOP (10/12/2026)
+   Script trên VPS bot (fs/fs.js): 15:10 mỗi ngày lập đề xuất cho ngày mai
+   (5 khung, giá bán −5% làm tròn xuống nghìn, suất ≤ 10% tồn/ngày) → kv fs_dexuat;
+   mỗi giờ đọc danh sách Flash Sale đang có trên Shopee → kv fs_ds.
+   Trang này chỉ XEM — tạo/sửa vẫn nằm trên Shopee (hoặc bot khi chủ cho chạy thật).
+   ============================================================ */
+const fsK = n => n >= 1000 ? (n / 1000).toLocaleString('vi-VN', {maximumFractionDigits:1}) + 'k' : String(n || 0);
+const fsGio = t => { const d = new Date((t + 7 * 3600) * 1000), z = n => String(n).padStart(2, '0');
+  return z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) + ' ' + z(d.getUTCDate()) + '/' + z(d.getUTCMonth() + 1); };
+const fsLuc = iso => iso ? new Date(iso).toLocaleString('vi-VN', {hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit'}) : '—';
+const fsTen = s => String(s || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+function fsBangSp(sp, coCon){
+  return `<div class="tblwrap"><table class="tbl sm"><thead><tr><th>Sản phẩm / phân loại</th><th class="r">Giá bán</th>
+    <th class="r">Giá Flash Sale</th><th class="r">${coCon ? 'Suất còn' : 'Suất'}</th>${coCon ? '' : '<th class="r">Tồn kho</th>'}</tr></thead><tbody>` +
+    sp.map(x => `<tr><td colspan="${coCon ? 4 : 5}"><b>${esc(fsTen(x.name))}</b></td></tr>` + (x.models || []).map(m =>
+      `<tr><td class="dim" style="padding-left:18px">${esc(m.name || 'mặc định')}</td><td class="r">${m.gia ? fsK(m.gia) : '—'}</td>
+       <td class="r"><b>${fsK(m.fs)}</b>${m.gia ? ` <span class="dim">−${Math.round((1 - m.fs / m.gia) * 100)}%</span>` : ''}</td>
+       <td class="r">${coCon ? (m.con ?? '—') + (m.bat === false ? ' <span class="chip warn">tắt</span>' : '') : (m.suat ?? '—')}</td>${coCon ? '' : `<td class="r">${m.ton ?? '—'}</td>`}</tr>`).join('')).join('') +
+    `</tbody></table></div>`;
+}
+function viewFsale(){
+  const top = `<div class="toolbar"><div class="grow"></div><button class="btn" data-act="fsreload">↻ Tải lại</button></div>`;
+  if (fsv.err) return top + emptyBox('Không tải được Flash Sale', fsv.err);
+  if (!fsv.data) return top + emptyBox('Đang tải…', '');
+  const dx = fsv.data.dx || {}, ds = fsv.data.ds || {};
+  const shops = [...new Set([...Object.keys(dx), ...Object.keys(ds)])];
+  if (!shops.length) return top + emptyBox('Chưa có số Flash Sale', 'Máy chủ bot gửi đề xuất mỗi ngày lúc 15:10 và danh sách Flash Sale mỗi giờ.');
+  let h = top;
+  for (const shop of shops){
+    const d = dx[shop], l = ds[shop];
+    h += `<h2 style="margin:6px 0 4px">${esc(shop)}</h2>`;
+    /* --- danh sách trên Shopee --- */
+    const rows = (l && l.rows) || [];
+    const nhom = {sap: rows.filter(r => r.type === 1), dang: rows.filter(r => r.type === 2), xong: rows.filter(r => r.type === 3)};
+    const ten = {sap:'Sắp diễn ra', dang:'Đang diễn ra', xong:'Đã kết thúc'};
+    h += sectionTitle('Flash Sale trên Shopee', `<span class="dim">cập nhật ${esc(fsLuc(l && l.at))}</span>`);
+    h += `<div class="tabs" style="margin-bottom:10px">` + Object.keys(ten).map(k =>
+      `<button class="tab ${fsv.tab === k ? 'on' : ''}" data-act="fstab" data-id="${k}">${ten[k]} (${nhom[k].length})</button>`).join('') + `</div>`;
+    const ds_ = nhom[fsv.tab].slice().sort((a, b) => fsv.tab === 'xong' ? b.tu - a.tu : a.tu - b.tu);
+    if (!ds_.length) h += `<div class="dim" style="margin:0 0 14px">Không có Flash Sale nào ${ten[fsv.tab].toLowerCase()}.</div>`;
+    else {
+      h += `<div class="tblwrap"><table class="tbl sm"><thead><tr><th>Khung giờ</th><th>Trạng thái</th><th class="r">SP bật / tổng</th>
+        <th class="r">Lượt xem</th><th class="r">Nhắc</th><th></th></tr></thead><tbody>`;
+      for (const r of ds_){
+        const key = shop + '|' + r.id, mo = fsv.mo === key;
+        const tt = r.status === 1 ? '<span class="chip ok">Bật</span>' : r.status === 2 ? '<span class="chip warn">Tắt</span>' : '<span class="chip bad">Bị từ chối</span>';
+        h += `<tr><td class="nw">${esc(fsGio(r.tu))} → ${esc(fsGio(r.den).slice(0, 5))}</td><td>${tt}</td>
+          <td class="r">${r.bat ?? 0} / ${r.n ?? 0}</td><td class="r">${r.click ?? '—'}</td><td class="r">${r.nhac ?? '—'}</td>
+          <td class="r">${(r.sp || []).length ? `<button class="btn sm" data-act="fsmo" data-id="${esc(key)}">${mo ? 'Ẩn' : 'Xem SP'}</button>` : ''}</td></tr>`;
+        if (mo) h += `<tr><td colspan="6">${fsBangSp(r.sp, true)}</td></tr>`;
+      }
+      h += `</tbody></table></div>`;
+    }
+    /* --- đề xuất --- */
+    if (d && d.data){
+      const k = (d.data.khung || []);
+      h += sectionTitle('Đề xuất ngày ' + (d.ngay || '').split('-').reverse().join('/'),
+        `<span class="dim">lập lúc ${esc(fsLuc(d.at))}${d.tgErr ? ' · <b class="warn">Telegram: ' + esc(d.tgErr) + '</b>' : d.tg ? ' · đã gửi Telegram' : ''}</span>`);
+      h += `<div class="dim" style="margin:-4px 0 10px">Giá = giá bán −5%, làm tròn xuống nghìn · suất ≤ 10% tồn mỗi ngày (phân loại chung kho tính chung) · chưa tạo trên Shopee</div>`;
+      for (const kh of k){
+        if (!kh.slot){ h += `<div class="card" style="margin-bottom:8px">${esc(kh.muon)}: Shopee không mở khung</div>`; continue; }
+        if (kh.slot.daCo){ h += `<div class="card" style="margin-bottom:8px">${esc(kh.slot.tu)}–${esc(kh.slot.den)}: đã có Flash Sale, bỏ qua</div>`; continue; }
+        const suat = (kh.sp || []).reduce((s, x) => s + (x.models || []).reduce((a, m) => a + (m.suat || 0), 0), 0);
+        h += `<details class="card" style="margin-bottom:8px"><summary><b>${esc(kh.slot.tu)}–${esc(kh.slot.den)}</b>
+          · ${(kh.sp || []).length} SP · ${suat} suất <span class="dim">— ${esc((kh.sp || []).map(x => fsTen(x.name).slice(0, 28)).join(' · '))}</span></summary>
+          <div style="margin-top:10px">${fsBangSp(kh.sp || [], false)}</div></details>`;
+      }
+    }
+  }
+  return h;
+}
+
 /* Tab đang mở của Báo cáo Ads. Radar là mặc định — đó là cách đọc số người
    dùng đã quen từ trang cũ của tác vụ mỗi sáng. */
 /* Bot giờ cần quyền botgio riêng — không có thì rơi về Radar */
@@ -8081,4 +8154,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "6b706f7c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "dac3fe75"]);

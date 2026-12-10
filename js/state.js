@@ -5581,6 +5581,8 @@ const rv = {state:null, scans:{}, vols:{}, sp:{}, desc:{}, err:'', asked:false, 
 const botv = {data:null, err:'', busy:false, luc:0, shop:''};
 /* 📈 Tổng quan QC — số ad_radar + mốc cải tiến (xem viewAdTong) */
 const atv = {data:null, err:'', busy:false, luc:0};
+/* ⚡ Flash Sale của Shop — kv fs_dexuat + fs_ds ở máy chủ (fs_view), xem viewFsale() */
+const fsv = {data:null, err:'', busy:false, luc:0, tab:'sap', mo:''};
 const BOT_MODE = {day:{t:'Đẩy', c:'ok'}, giu:{t:'Giữ', c:''}, siet:{t:'Siết', c:'warn'}, nhe:{t:'Siết nhẹ', c:'warn'}};
 /* Khối giờ để đọc ROAS — Shopee quy doanh số về giờ RA ĐƠN, nên đọc từng giờ
    lẻ dễ lệch (click 23h, 0h mới ra đơn); gộp khối liền nhau mới đúng. */
@@ -6054,4 +6056,4 @@ function rvShopChanges(row){
   return out;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/state.js", "6b706f7c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/state.js", "dac3fe75"]);

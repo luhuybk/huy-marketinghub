@@ -696,6 +696,11 @@ switch ($action) {
   }
   /* Bot ROAS theo giờ: quyền botgio riêng (từ 21/11/2026 — trước đó đi theo
      Báo cáo Ads, nên nhân viên chưa được mở bot vẫn tự vào xem được) */
+  /* ⚡ Flash Sale của Shop (đề xuất + danh sách trên Shopee) — đi theo quyền botgio */
+  case 'fs_view': {
+    requirePerm('botgio');
+    out(['ok' => true] + fsView());
+  }
   case 'bot_view': {
     requirePerm('botgio');
     out(['ok' => true] + botView());

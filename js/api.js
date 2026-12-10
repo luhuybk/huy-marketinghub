@@ -237,6 +237,7 @@ const Server = (() => {
   const adMoc   = body => call('ad_moc', body);
   /* Bot ROAS theo giờ (Báo cáo Ads → Bot giờ) */
   const botView  = ()        => call('bot_view');
+  const fsView   = ()        => call('fs_view');
   const botKham  = key       => call('bot_kham', {key});
   const botPause = (on, key) => call('bot_pause', {on: !!on, key: key || ''});
   const botSan   = (key, san) => call('bot_san', {key, san});
@@ -275,7 +276,7 @@ const Server = (() => {
 
   return {probe, login, logout, logoutAll, pull, push, pushBeacon, stats,
           tgGet, tgSave, tgTest, tgReport, tgHook, remind, ingestList, ingestSet,
-          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, revList, revGet, revUndo, chatList, chatAct, adTgUp, rvNhac, adTgMute, botView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
+          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, revList, revGet, revUndo, chatList, chatAct, adTgUp, rvNhac, adTgMute, botView, fsView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
           users, userNames, userSave, userDel, takeWhoChanged, notePerms,
           available, authed, state, role, isOwner, name, perms, may, call};
 })();
@@ -377,4 +378,4 @@ const Gate = (() => {
 })();
 window.Gate = Gate;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "6b706f7c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "dac3fe75"]);
