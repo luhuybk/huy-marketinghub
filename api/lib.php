@@ -2386,6 +2386,11 @@ function botSave(array $in): array {
     botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
                 max(1, (int)($in['lan'] ?? 1)));
     $r['canh'] = true;
+  } elseif ($do === 'fsale') {
+    /* 10/12/2026: đề xuất Flash Sale của Shop (VPS fs/fs.js) — lưu + gửi luồng Telegram Shopee Ads, mỗi shop+ngày một lần */
+    $o = botFsale($in);
+    if (isset($o['error'])) return $o;
+    $r += $o;
   } elseif ($do !== 'cfg') {
     return ['error' => 'Không hiểu yêu cầu.'];
   }
@@ -2398,6 +2403,44 @@ function botSave(array $in): array {
   $okAt = in_array($do, ['state', 'ads'], true) ? $now : (is_array($cu) ? ($cu['okAt'] ?? null) : null);
   kvSet('bot_seen', ['at' => $now, 'ver' => botTxt($in['ver'] ?? '', 30), 'do' => $do, 'okAt' => $okAt]);
   return $r + ['cfg' => botCfgOut()];
+}
+
+/* ---------------- ⚡ Flash Sale của Shop (10/12/2026) ----------------
+   Script fs/fs.js trên VPS bot lập đề xuất cho ngày mai (khung giờ, SP, giá −5%, suất ≤ 10% tồn)
+   rồi gửi {do:"fsale", shop, ngay, text, data}. Hub giữ bản mới nhất mỗi shop (kv fs_dexuat) và gửi
+   `text` vào luồng Telegram Shopee Ads (như báo động: không theo giờ nhắc / công tắc của luồng).
+   Gửi lại cùng shop + ngày thì chỉ cập nhật bản lưu, không gửi Telegram lần nữa (trừ khi lần trước hỏng). */
+function botFsale(array $in): array {
+  $shop = botTxt($in['shop'] ?? '', 120);
+  $ngay = (string)($in['ngay'] ?? '');
+  $text = mb_substr((string)($in['text'] ?? ''), 0, 20000);
+  if ($shop === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $ngay) || trim($text) === '') return ['error' => 'Thiếu gian hàng, ngày hoặc nội dung.'];
+  $all = kvGet('fs_dexuat', []) ?: [];
+  $cu = $all[$shop] ?? null;
+  $daGui = is_array($cu) && ($cu['ngay'] ?? '') === $ngay && !empty($cu['tg']) && empty($cu['tgErr']);
+  $rec = ['ngay' => $ngay, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'text' => $text,
+          'data' => is_array($in['data'] ?? null) ? $in['data'] : null,
+          'tg' => $daGui ? $cu['tg'] : null];
+  if (!$daGui) {
+    $e = '';
+    foreach (botFsaleChia($text) as $phan) { $e = botAlertTg($phan); if ($e !== '') break; }
+    $rec['tg'] = gmdate('Y-m-d\TH:i:s\Z');
+    if ($e !== '') $rec['tgErr'] = $e;
+  }
+  $all[$shop] = $rec;
+  kvSet('fs_dexuat', $all);
+  return ['fsale' => true, 'tg' => $daGui ? 'đã gửi trước' : ($rec['tgErr'] ?? 'ok')];
+}
+/* Telegram giới hạn 4096 ký tự/tin → cắt theo dòng, dòng đầu in đậm */
+function botFsaleChia(string $text): array {
+  $out = []; $cur = '';
+  foreach (preg_split('/\r?\n/', $text) as $i => $l) {
+    $l = $i === 0 ? '<b>' . tgEsc($l) . '</b>' : tgEsc($l);
+    if ($cur !== '' && mb_strlen($cur) + mb_strlen($l) + 1 > 3800) { $out[] = $cur; $cur = ''; }
+    $cur .= ($cur === '' ? '' : "\n") . $l;
+  }
+  if (trim($cur) !== '') $out[] = $cur;
+  return $out;
 }
 
 /* ---------------- 🚨 Báo động bot QC (10/12/2026) ----------------

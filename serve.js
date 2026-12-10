@@ -1681,6 +1681,11 @@ function botSave(inp){
     const tu = botTxt(inp.tu, 30);
     botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
     r.canh = true;
+  } else if (dd === 'fsale'){
+    /* 10/12/2026: đề xuất Flash Sale — như botFsale() trong lib.php */
+    const o = botFsale(inp);
+    if (o.error) return o;
+    Object.assign(r, o);
   } else if (dd !== 'cfg') return {error:'Không hiểu yêu cầu.'};
   if (dd === 'state' && !inp.loi) botAlertXong();
   const cuSeen = kvGet('bot_seen', null);   // okAt = lần cuối gửi được số Shopee (state/ads) — như lib.php
@@ -1708,6 +1713,31 @@ function botAlertText(a, nhac){
     '\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì.' +
     '\nTừ ' + gio + ' (đã ' + lau + ')' + ((a.lan | 0) > 0 ? ' · ' + (a.lan | 0) + ' lượt hỏng' : '') +
     (a.ly ? '\nLỗi: ' + tgEsc(a.ly) : '') + '\n👉 ' + cach;
+}
+/* ⚡ Flash Sale của Shop — bản Node của botFsale() trong api/lib.php */
+function botFsale(inp){
+  const shop = botTxt(inp.shop, 120), ngay = String(inp.ngay || ''), text = String(inp.text || '').slice(0, 20000);
+  if (!shop || !/^\d{4}-\d{2}-\d{2}$/.test(ngay) || !text.trim()) return {error:'Thiếu gian hàng, ngày hoặc nội dung.'};
+  const all = kvGet('fs_dexuat', {}) || {}, cu = all[shop];
+  const daGui = !!(cu && cu.ngay === ngay && cu.tg && !cu.tgErr);
+  const rec = {ngay, at:new Date().toISOString().slice(0, 19) + 'Z', text, data: inp.data && typeof inp.data === 'object' ? inp.data : null, tg: daGui ? cu.tg : null};
+  if (!daGui){
+    let e = '';
+    for (const p of botFsaleChia(text)){ e = botAlertTg(p); if (e) break; }
+    rec.tg = rec.at; if (e) rec.tgErr = e;
+  }
+  all[shop] = rec; kvSet('fs_dexuat', all);
+  return {fsale:true, tg: daGui ? 'đã gửi trước' : (rec.tgErr || 'ok')};
+}
+function botFsaleChia(text){
+  const out = []; let cur = '';
+  String(text).split(/\r?\n/).forEach((l, i) => {
+    l = i === 0 ? '<b>' + tgEsc(l) + '</b>' : tgEsc(l);
+    if (cur && cur.length + l.length + 1 > 3800){ out.push(cur); cur = ''; }
+    cur += (cur ? '\n' : '') + l;
+  });
+  if (cur.trim()) out.push(cur);
+  return out;
 }
 function botAlertTg(text){
   const c = tgConfig();

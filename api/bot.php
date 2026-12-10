@@ -8,6 +8,7 @@
      POST {token, do:"log",   entries:[…]}                 → nhật ký các lần chỉnh
      POST {token, do:"hours", shop, rows:[{date,hour,cost,gmv,orders,clicks}]}
      POST {token, do:"ostat", shop, rec}                   → đơn hàng 1 tháng → mục Khung giờ
+     POST {token, do:"fsale", shop, ngay, text, data}      → đề xuất Flash Sale (VPS fs/fs.js) → luồng Telegram Shopee Ads
 
    Token ghép nối giống api/ingest.php: lần đầu Hub để nó CHỜ, chủ vào
    Cài đặt → Nhận số liệu quảng cáo tự động → Cho phép. Mọi câu trả lời
