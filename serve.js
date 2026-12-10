@@ -739,7 +739,7 @@ function api(req, res, body){
     case 'fs_view': {
       if (!need()) return;
       if (!khMay(me, 'botgio')) return fail('Tài khoản này chưa được mở trang Flash Sale.', 403);
-      return send({ok:true, dx:kvGet('fs_dexuat', {}) || {}, ds:kvGet('fs_ds', {}) || {}});
+      return send({ok:true, dx:kvGet('fs_dexuat', {}) || {}, ds:kvGet('fs_ds', {}) || {}, ban:kvGet('fs_ban', {}) || {}});
     }
     case 'bot_view': {
       if (!need()) return;
@@ -1686,6 +1686,13 @@ function botSave(inp){
     const tu = botTxt(inp.tu, 30);
     botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
     r.canh = true;
+  } else if (dd === 'fsale_ban'){
+    const shop = botTxt(inp.shop, 120);
+    if (!shop || !inp.rows || typeof inp.rows !== 'object') return {error:'Thiếu gian hàng hoặc số bán.'};
+    const all = kvGet('fs_ban', {}) || {};
+    const cu = Object.assign(all[shop] || {}, inp.rows);
+    all[shop] = Object.fromEntries(Object.entries(cu).sort((a, b) => String(a[1].tu || '').localeCompare(String(b[1].tu || ''))).slice(-300));
+    kvSet('fs_ban', all); r.fsban = Object.keys(inp.rows).length;
   } else if (dd === 'fsale_ds'){
     const shop = botTxt(inp.shop, 120);
     if (!shop || !Array.isArray(inp.rows)) return {error:'Thiếu gian hàng hoặc danh sách.'};

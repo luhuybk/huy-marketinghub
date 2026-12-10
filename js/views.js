@@ -1001,30 +1001,39 @@ function viewBotPage(){
    mỗi giờ đọc danh sách Flash Sale đang có trên Shopee → kv fs_ds.
    Trang này chỉ XEM — tạo/sửa vẫn nằm trên Shopee (hoặc bot khi chủ cho chạy thật).
    ============================================================ */
-const fsK = n => n >= 1000 ? (n / 1000).toLocaleString('vi-VN', {maximumFractionDigits:1}) + 'k' : String(n || 0);
+const fsK = n => n >= 1e6 ? (n / 1e6).toLocaleString('vi-VN', {maximumFractionDigits:2}) + 'tr' : n >= 1000 ? (n / 1000).toLocaleString('vi-VN', {maximumFractionDigits:1}) + 'k' : String(n || 0);
 const fsGio = t => { const d = new Date((t + 7 * 3600) * 1000), z = n => String(n).padStart(2, '0');
   return z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) + ' ' + z(d.getUTCDate()) + '/' + z(d.getUTCMonth() + 1); };
 const fsLuc = iso => iso ? new Date(iso).toLocaleString('vi-VN', {hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit'}) : '—';
 const fsTen = s => String(s || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
-function fsBangSp(sp, coCon){
+function fsBangSp(sp, coCon, ban){
   return `<div class="tblwrap"><table class="tbl sm"><thead><tr><th>Sản phẩm / phân loại</th><th class="r">Giá bán</th>
-    <th class="r">Giá Flash Sale</th><th class="r">${coCon ? 'Suất còn' : 'Suất'}</th>${coCon ? '' : '<th class="r">Tồn kho</th>'}</tr></thead><tbody>` +
-    sp.map(x => `<tr><td colspan="${coCon ? 4 : 5}"><b>${esc(fsTen(x.name))}</b></td></tr>` + (x.models || []).map(m =>
+    <th class="r">Giá Flash Sale</th><th class="r">Suất</th>${coCon ? '<th class="r">Đã bán</th><th class="r">Doanh thu</th>' : '<th class="r">Tồn kho</th>'}</tr></thead><tbody>` +
+    sp.map(x => `<tr><td colspan="${coCon ? 6 : 5}"><b>${esc(fsTen(x.name))}</b></td></tr>` + (x.models || []).map(m =>
       `<tr><td class="dim" style="padding-left:18px">${esc(m.name || 'mặc định')}</td><td class="r">${m.gia ? fsK(m.gia) : '—'}</td>
        <td class="r"><b>${fsK(m.fs)}</b>${m.gia ? ` <span class="dim">−${Math.round((1 - m.fs / m.gia) * 100)}%</span>` : ''}</td>
-       <td class="r">${coCon ? (m.con ?? '—') + (m.bat === false ? ' <span class="chip warn">tắt</span>' : '') : (m.suat ?? '—')}</td>${coCon ? '' : `<td class="r">${m.ton ?? '—'}</td>`}</tr>`).join('')).join('') +
+       <td class="r">${coCon ? (m.con ?? '—') + (m.bat === false ? ' <span class="chip warn">tắt</span>' : '') : (m.suat ?? '—')}</td>${coCon
+         ? `<td class="r">${ban ? fsDaBan((ban.m || {})[m.id] ? ban.m[m.id][0] : 0, m.con) : '—'}</td><td class="r">${ban && (ban.m || {})[m.id] ? fsK(ban.m[m.id][1]) : '—'}</td>`
+         : `<td class="r">${m.ton ?? '—'}</td>`}</tr>`).join('')).join('') +
     `</tbody></table></div>`;
 }
+/* "3 / 10" + tô màu: bán hết ≥ 80% xanh, 0 xám */
+function fsDaBan(b, suat){
+  if (!suat) return String(b || 0);
+  const pc = b / suat, c = pc >= .8 ? 'ok' : pc > 0 ? '' : 'dim';
+  return `<span class="${c === 'dim' ? 'dim' : ''}">${c === 'ok' ? '<b class="ok">' + b + '</b>' : b} / ${suat}</span>`;
+}
+const fsSuat = r => (r.sp || []).reduce((a, x) => a + (x.models || []).reduce((b, m) => b + (m.con || 0), 0), 0);
 function viewFsale(){
   const top = `<div class="toolbar"><div class="grow"></div><button class="btn" data-act="fsreload">↻ Tải lại</button></div>`;
   if (fsv.err) return top + emptyBox('Không tải được Flash Sale', fsv.err);
   if (!fsv.data) return top + emptyBox('Đang tải…', '');
-  const dx = fsv.data.dx || {}, ds = fsv.data.ds || {};
+  const dx = fsv.data.dx || {}, ds = fsv.data.ds || {}, bans = fsv.data.ban || {};
   const shops = [...new Set([...Object.keys(dx), ...Object.keys(ds)])];
   if (!shops.length) return top + emptyBox('Chưa có số Flash Sale', 'Máy chủ bot gửi đề xuất mỗi ngày lúc 15:10 và danh sách Flash Sale mỗi giờ.');
   let h = top;
   for (const shop of shops){
-    const d = dx[shop], l = ds[shop];
+    const d = dx[shop], l = ds[shop], ban = bans[shop] || {};
     h += `<h2 style="margin:6px 0 4px">${esc(shop)}</h2>`;
     /* --- danh sách trên Shopee --- */
     const rows = (l && l.rows) || [];
@@ -1037,16 +1046,26 @@ function viewFsale(){
     if (!ds_.length) h += `<div class="dim" style="margin:0 0 14px">Không có Flash Sale nào ${ten[fsv.tab].toLowerCase()}.</div>`;
     else {
       h += `<div class="tblwrap"><table class="tbl sm"><thead><tr><th>Khung giờ</th><th>Trạng thái</th><th class="r">SP bật / tổng</th>
+        <th class="r">Đã bán / Suất</th><th class="r">Doanh thu</th><th class="r">Đơn</th>
         <th class="r">Lượt xem</th><th class="r">Nhắc</th><th></th></tr></thead><tbody>`;
+      let tB = 0, tS = 0, tD = 0, tDon = 0, coSo = false;
       for (const r of ds_){
         const key = shop + '|' + r.id, mo = fsv.mo === key;
         const tt = r.status === 1 ? '<span class="chip ok">Bật</span>' : r.status === 2 ? '<span class="chip warn">Tắt</span>' : '<span class="chip bad">Bị từ chối</span>';
+        const b = ban[r.id], su = fsSuat(r);
+        if (b){ coSo = true; tB += b.ban || 0; tD += b.dt || 0; tDon += b.don || 0 } tS += su;
         h += `<tr><td class="nw">${esc(fsGio(r.tu))} → ${esc(fsGio(r.den).slice(0, 5))}</td><td>${tt}</td>
-          <td class="r">${r.bat ?? 0} / ${r.n ?? 0}</td><td class="r">${r.click ?? '—'}</td><td class="r">${r.nhac ?? '—'}</td>
+          <td class="r">${r.bat ?? 0} / ${r.n ?? 0}</td>
+          <td class="r">${b ? fsDaBan(b.ban || 0, su) + (b.xong ? '' : ' <span class="dim" title="số tạm, chưa chốt">·</span>') : '—'}</td>
+          <td class="r">${b ? fsK(b.dt || 0) : '—'}</td><td class="r">${b ? (b.don || 0) : '—'}</td>
+          <td class="r">${r.click ?? '—'}</td><td class="r">${r.nhac ?? '—'}</td>
           <td class="r">${(r.sp || []).length ? `<button class="btn sm" data-act="fsmo" data-id="${esc(key)}">${mo ? 'Ẩn' : 'Xem SP'}</button>` : ''}</td></tr>`;
-        if (mo) h += `<tr><td colspan="6">${fsBangSp(r.sp, true)}</td></tr>`;
+        if (mo) h += `<tr><td colspan="9">${fsBangSp(r.sp, true, b)}</td></tr>`;
       }
+      if (coSo) h += `<tr><td colspan="3"><b>Tổng ${ds_.length} khung</b></td><td class="r"><b>${tB} / ${tS}</b></td>
+        <td class="r"><b>${fsK(tD)}</b></td><td class="r"><b>${tDon}</b></td><td colspan="3"></td></tr>`;
       h += `</tbody></table></div>`;
+      h += `<div class="dim" style="margin:-4px 0 14px">Đã bán = đơn đặt trong giờ khung, đúng phân loại và đúng giá Flash Sale (không tính đơn huỷ) — lấy từ file đơn lúc 02:30 (chốt hôm qua), 15:30 và 22:30 (tạm trong ngày, có dấu ·).</div>`;
     }
     /* --- đề xuất --- */
     if (d && d.data){
