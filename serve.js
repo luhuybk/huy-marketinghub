@@ -507,7 +507,9 @@ function api(req, res, body){
           if (oRow && !khMayRow(me, kind, JSON.parse(oRow.data), true)){
             if (blocked.length < 200) blocked.push({kind, item_id:id}); continue; }
           /* trả về đúng dòng bị chặn, xem chú thích bên api/index.php */
-          if (del && !mayDelete){ if (blocked.length < 200) blocked.push({kind, item_id:id}); continue; }
+          /* nhân viên xoá được ẢNH chính mình tải lên — xem api/index.php */
+          const xoaAnhMinh = del && !mayDelete && kind === 'bimgs' && oRow && (JSON.parse(oRow.data) || {}).byName === (me.name || '-');
+          if (del && !mayDelete && !xoaAnhMinh){ if (blocked.length < 200) blocked.push({kind, item_id:id}); continue; }
           const cur = sel.get(kind, id);
           if (!cur)                        { ins.run(kind, id, json, up, del); saved++; }
           else if (cur.updated_at < up)    { upd.run(json, up, del, kind, id); saved++; }
@@ -658,9 +660,16 @@ function api(req, res, body){
     }
     case 'bimg_del': {
       if (!perm('build')) return;
-      imgDb().prepare('DELETE FROM img WHERE id = ?').run(String(inp.id || ''));
+      /* chủ xoá thật; nhân viên chỉ ảnh mình tải, và ảnh vẫn giữ — xem api/index.php */
+      if (role() === 'owner'){ imgDb().prepare('DELETE FROM img WHERE id = ?').run(String(inp.id || '')); return send({ok:true}); }
+      const im = imgDb().prepare('SELECT by_name FROM img WHERE id = ?').get(String(inp.id || ''));
+      if (im && im.by_name !== (me.name || '-')) return fail('Ảnh này do người khác tải lên — chỉ chủ xoá được.', 403);
       return send({ok:true});
     }
+    /* 🛡 Lịch sử sửa của nhân viên chỉ có ở máy chủ PHP (api/lib.php revSave…).
+       Chạy thử phần này bằng php -S trên bản sao, không qua serve.js. */
+    case 'rev_list': { if (!owner()) return; return send({ok:true, rows:[], keep:90}); }
+    case 'rev_get': case 'rev_undo': { if (!owner()) return; return fail('Chỉ có trên máy chủ PHP.', 501); }
     case 'rival_shop_save': {
       if (!owner()) return;
       const D = db(); rvTables(D);
@@ -1692,8 +1701,8 @@ function botAlertLau(tu){
 }
 function botAlertText(a, nhac){
   const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT — bot QC đã dừng', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng — không gửi được số về Hub'}[a.loai] || 'Bot QC hỏng';
-  const cach = {dangxuat:'Nhờ Claude mở màn hình VPS (noVNC) rồi tự đăng nhập lại tài khoản phụ Shopee.', hong:'Nhờ Claude xem bot.log trên VPS.',
-                im:'VPS hoặc trình duyệt bot có thể đã tắt / treo — nhờ Claude kiểm tra VPS.'}[a.loai] || '';
+  const cach = {dangxuat:'Mở màn hình VPS (noVNC) rồi đăng nhập lại tài khoản phụ Shopee.', hong:'Kiểm tra nhật ký bot (bot.log) trên VPS.',
+                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.'}[a.loai] || '';
   const [lau, gio] = botAlertLau(a.tu);
   return (nhac ? '⏰ <b>Nhắc lại: ' : '🚨 <b>') + tgEsc(ten) + '</b>' +
     '\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì.' +

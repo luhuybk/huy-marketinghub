@@ -112,6 +112,7 @@ function render(){
   if (!view) return;
   ensureAdTg();
   ensureRvNhac();
+  ensureRev();
 
   let html = '';
   try {
@@ -394,9 +395,9 @@ function botAlertPop(a){
   let ack = {}; try { ack = JSON.parse(localStorage.getItem(BA_KEY) || '{}') || {}; } catch(e){}
   if (!a || (ack.id === a.id && Date.now() - (ack.at || 0) < BA_LAI * 36e5)){ if (el) el.remove(); return; }
   const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng, không gửi số về Hub'}[a.loai] || 'Bot QC hỏng';
-  const cach = {dangxuat:'Nhờ Claude mở màn hình VPS (noVNC) rồi tự đăng nhập lại tài khoản phụ Shopee.',
-                hong:'Nhờ Claude xem nhật ký bot (bot.log) trên VPS.',
-                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Nhờ Claude kiểm tra VPS.'}[a.loai] || '';
+  const cach = {dangxuat:'Mở màn hình VPS (noVNC) rồi đăng nhập lại tài khoản phụ Shopee.',
+                hong:'Kiểm tra nhật ký bot (bot.log) trên VPS.',
+                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.'}[a.loai] || '';
   const t = Date.parse(a.tu) || Date.now(), p = Math.max(0, Math.round((Date.now() - t) / 6e4));
   const lau = p >= 1440 ? Math.floor(p / 1440) + ' ngày ' + Math.floor(p % 1440 / 60) + ' giờ'
             : p >= 60 ? Math.floor(p / 60) + ' giờ ' + (p % 60) + ' phút' : p + ' phút';
@@ -1477,6 +1478,15 @@ function rvCurKw(){
    Hôm nay hiện ra; lỗi thì im lặng, lần sau hỏi lại. */
 const AD_TG_PHUT = 30;
 /* ⏰ Việc "Quét đối thủ" cho trang Hôm nay — hỏi máy chủ nửa giờ một lần */
+/* 🛡 Thay đổi của nhân viên: đọc khi chủ mở Cài đặt */
+function ensureRev(force){
+  if (!window.Server || !Server.authed() || !isOwner() || route.page !== 'settings') return;
+  if (revV.busy || (!force && (revV.rows !== null || revV.err))) return;
+  revV.busy = true;
+  Server.revList(revV.days).then(r => { revV.rows = r.rows || []; revV.err = ''; })
+    .catch(e => { revV.err = e.message || 'lỗi không rõ'; })
+    .finally(() => { revV.busy = false; if (route.page === 'settings') render(); });
+}
 function ensureRvNhac(){
   if (!window.Server || !Server.authed() || !may('rival')) return;
   if (rvNhacV.busy || (rvNhacV.luc && Date.now() - rvNhacV.luc < AD_TG_PHUT * 6e4)) return;
@@ -1935,6 +1945,19 @@ async function loadNames(){
   return nameCfg;
 }
 
+/* Hoàn tác: máy chủ đưa từng dòng về bản trước lần sửa đầu trong số được chọn,
+   rồi kéo về ngay để màn hình đổi theo. */
+async function revHoanTac(ids, by, ngay){
+  if (!ids.length) return;
+  if (!confirm(by ? `Hoàn tác ${ids.length} thay đổi của ${by} ngày ${fmtDate(ngay)}?\n\nCác mục đó trở về như trước khi ${by} sửa. Ai sửa thêm sau đó cũng bị đưa về theo. Bản đang có vẫn được giữ lại để bạn hoàn tác ngược nếu cần.`
+                  : 'Hoàn tác thay đổi này? Mục đó trở về như trước khi nhân viên sửa. Bản đang có vẫn được giữ lại.')) return;
+  try {
+    const r = await Server.revUndo(ids);
+    toast('Đã hoàn tác ' + r.n + ' mục');
+    try { await Sync.run(true); } catch(e){}
+    revV.rows = null; render(); ensureRev(true);
+  } catch(e){ toast('Không hoàn tác được: ' + e.message); }
+}
 async function loadUsers(silent){
   if (!Server.authed() || !isOwner()) return;
   cfgAsked.users = true;
@@ -5871,6 +5894,20 @@ const ACTIONS = {
   /* tài khoản */
   newuser:     () => userForm(null),
   edituser:    id => { const u = (usersCfg||[]).find(x => x.id === id); if (u) userForm(u); },
+  /* 🛡 thay đổi của nhân viên */
+  revdays:     id => { revV.days = +id || 7; revV.rows = null; revV.err = ''; render(); ensureRev(true); },
+  revmo:       key => { revV.mo[key] = !revV.mo[key]; render(); },
+  revreload:   () => { revV.rows = null; revV.err = ''; render(); ensureRev(true); },
+  revcmp:      async id => {
+    try { const d = await Server.revGet(+id);
+      const m = openModal('So sánh bản cũ', revCmpHtml(d), '', true); m.querySelector('.mbox').classList.add('at-mbox'); }
+    catch(e){ toast('Không đọc được: ' + e.message); }
+  },
+  revundo:     id => revHoanTac([+id]),
+  revundoday:  key => {
+    const g = revNhom().find(x => x.key === key); if (!g) return;
+    revHoanTac(g.rows.filter(revCon).map(r => r.id), g.by, g.ngay);
+  },
   reloadusers: () => { usersCfg = null; cfgErr.users = ''; render(); loadUsers(false); },
 
   /* nhắc qua Telegram */
