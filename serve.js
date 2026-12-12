@@ -735,6 +735,11 @@ function api(req, res, body){
       const r = chatAct(String(inp.conv || ''), String(inp.act || ''), String(inp.text || ''), (me && me.name) || '');
       return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
     }
+    case 'chat_day': {
+      if (!perm('chat')) return;
+      const r = chatDay(inp, (me && me.name) || '');
+      return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
+    }
     /* Bot ROAS theo giờ — xem botView()/botPause() */
     case 'fs_view': {
       if (!need()) return;
@@ -1914,7 +1919,28 @@ function chatTables(D){
   D.exec(`CREATE TABLE IF NOT EXISTS chat_viec (conv TEXT PRIMARY KEY, data TEXT NOT NULL,
       trang TEXT NOT NULL, at TEXT NOT NULL, xong_at TEXT, xong_by TEXT);
     CREATE TABLE IF NOT EXISTS chat_lenh (id INTEGER PRIMARY KEY AUTOINCREMENT, conv TEXT NOT NULL,
-      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);`);
+      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);
+    CREATE TABLE IF NOT EXISTS chat_day (id INTEGER PRIMARY KEY AUTOINCREMENT, hoi TEXT NOT NULL, dap TEXT NOT NULL,
+      by_name TEXT NOT NULL, at TEXT NOT NULL, conv TEXT, xoa_at TEXT, xoa_by TEXT);`);
+}
+/* 🎓 Dạy bot — bản Node của chatDayList/chatDay (api/lib.php) */
+const chatDayList = D => D.prepare('SELECT id, hoi, dap, by_name, at FROM chat_day WHERE xoa_at IS NULL ORDER BY id').all()
+  .map(r => ({id:r.id, hoi:r.hoi, dap:r.dap, by:r.by_name, at:r.at}));
+const chatDayVer = () => parseInt(kvGet('chat_day_ver', 0)) || 0;
+function chatDay(inp, by){
+  const D = db(); chatTables(D);
+  const act = String(inp.do || '');
+  if (act === 'them'){
+    const hoi = chatTxt(inp.hoi, 300), dap = chatTxt(inp.dap, 1000);
+    if (!hoi || !dap) return {error:'Cần điền cả "khách hỏi gì" và "trả lời sao".'};
+    if (D.prepare('SELECT COUNT(*) c FROM chat_day WHERE xoa_at IS NULL').get().c >= 300) return {error:'Đã có 300 điều dạy bot — xoá bớt điều cũ rồi thêm.'};
+    D.prepare('INSERT INTO chat_day (hoi, dap, by_name, at, conv) VALUES (?,?,?,?,?)').run(hoi, dap, (by || 'Waxshop').slice(0, 60), chatNow(), chatTxt(inp.conv, 80));
+  } else if (act === 'xoa'){
+    const r = D.prepare('UPDATE chat_day SET xoa_at = ?, xoa_by = ? WHERE id = ? AND xoa_at IS NULL').run(chatNow(), String(by || '').slice(0, 60), parseInt(inp.id) || 0);
+    if (!r.changes) return {error:'Không thấy điều này (có thể đã xoá rồi).'};
+  } else return {error:'Thao tác lạ.'};
+  kvSet('chat_day_ver', chatDayVer() + 1);
+  return {ok:true};
 }
 function chatGet(D, conv){
   const r = D.prepare('SELECT * FROM chat_viec WHERE conv = ?').get(conv);
@@ -1962,7 +1988,13 @@ function chatBot(inp){
   D.prepare(`UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
       WHERE trang = 'cho' AND at < ?`).run(new Date(Date.now() - 1800e3).toISOString().slice(0, 19) + 'Z');
   const lenh = D.prepare(`SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id`).all();
-  return {ok:true, n, lenh};
+  const r = {ok:true, n, lenh, dayVer: chatDayVer()};
+  if ('dayVer' in inp){
+    const botVer = parseInt(inp.dayVer) || 0;
+    if (botVer !== r.dayVer) r.day = chatDayList(D).map(x => ({id:x.id, hoi:x.hoi, dap:x.dap}));
+    if (parseInt(kvGet('chat_day_bot', -1)) !== botVer) kvSet('chat_day_bot', botVer);
+  }
+  return r;
 }
 function chatList(){
   const D = db(); chatTables(D);
@@ -1974,7 +2006,8 @@ function chatList(){
     .map(r => { let d = {}; try { d = JSON.parse(r.data) || {}; } catch(e){}
       return Object.assign(d, {conv:r.conv, trang:r.trang, at:r.at, xong_at:r.xong_at, xong_by:r.xong_by, lenh:lenh[r.conv] || null}); });
   const bot = kvGet('chat_bot_at', '');
-  return {items, botAt: typeof bot === 'string' ? bot : ''};
+  const dayBot = parseInt(kvGet('chat_day_bot', -1));
+  return {items, botAt: typeof bot === 'string' ? bot : '', day: chatDayList(D), dayVer: chatDayVer(), dayBot: isNaN(dayBot) ? -1 : dayBot};
 }
 function chatAct(conv, act, text, by){
   const D = db(); chatTables(D);
