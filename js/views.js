@@ -7588,9 +7588,9 @@ function botGuideHtml(d, key){
       <tr><td><span class="chip warn">Siết</span></td><td>Giữ × (1 + bước Siết)</td><td>× 1,15</td><td>× 1,10</td><td>13,8 · 13,2</td></tr>
     </tbody></table></div>
     <div style="margin-top:6px"><b>Lịch ngày thường</b> (mỗi lần đổi làm sớm 15 phút):<br>
-      · waxshopvn: 0h Siết nhẹ → 1h Giữ → <b>6–10h Đẩy</b> → 10h Giữ → <b>16–24h Siết</b><br>
-      · Men Zone: 0h Siết nhẹ → 1h Giữ → <b>6–11h Đẩy</b> → 11h Giữ → <b>21–24h Siết</b></div>
-    <div style="margin-top:6px"><b>Ngày sale</b>: 0–2h Giữ · tối trước sale lớn (ngày đôi) 21–24h Đẩy · tối trước sale nhỏ (15, 25) Siết như thường.</div>
+      · waxshopvn: <b>0–6h Siết nhẹ</b> → <b>6–10h Đẩy</b> → 10h Giữ → <b>16–24h Siết</b><br>
+      · Men Zone: <b>0–6h Siết nhẹ</b> → <b>6–11h Đẩy</b> → 11h Giữ → <b>21–24h Siết</b></div>
+    <div style="margin-top:6px"><b>Ngày sale lớn (ngày đôi) và 3 ngày trước đó</b>: đêm 0–6h <b>Siết</b> · tối trước sale lớn 21–24h Đẩy · sale nhỏ (15, 25) như ngày thường.</div>
     <div style="margin-top:6px"><b>Hệ số theo thứ</b> (chỉ waxshopvn, nhân vào Giữ nên mọi chế độ dịch theo): T2 0,99 · T3 0,98 · T4 0,98 · T5 1 · T6 1,01 · T7 1,01 · <b>CN 1,04</b>.
       Ví dụ Chủ nhật chuẩn 10: Giữ 12,5 · Đẩy 11,2 · Siết 14,4.</div>
     <div style="margin-top:6px"><b>Chặn dưới</b>: không mức nào thấp hơn sàn = lớn hơn giữa ROAS biên bạn điền và chuẩn × 0,7. Bật Đẩy Nhanh thì mọi mức chia thêm 0,7.</div>
@@ -7598,13 +7598,13 @@ function botGuideHtml(d, key){
   <div class="bg-3">
     <div class="bg-box"><span class="chip">Giữ</span><br>Mức bình thường = <b>ROAS chuẩn × 1,2</b> — đặt cao hơn tháng trước 20% vì Shopee thường chạy ra thấp hơn mục tiêu 10–15%. Từ 23/11 (trước là × 1,1: ROAS thực chỉ ≈ 0,95 chuẩn nên chuẩn trượt dần mỗi tuần).</div>
     <div class="bg-box"><span class="chip ok">Đẩy</span><br>Giờ đông khách: <b>hạ</b> mục tiêu 10% so với Giữ cho quảng cáo chạy mạnh (trước 21/11 là 15% — số 15 phút cho thấy hạ 15% làm giá mỗi click tăng 74% mà tỉ lệ ra đơn không đổi).</div>
-    <div class="bg-box"><span class="chip warn">Siết</span><br>Giờ ít mua: <b>nâng</b> mục tiêu 15% (Men Zone 10%) so với Giữ cho đỡ tốn tiền. <b>Siết nhẹ</b> = nửa mức đó, dùng lúc 0h.</div>
+    <div class="bg-box"><span class="chip warn">Siết</span><br>Giờ ít mua: <b>nâng</b> mục tiêu 15% (Men Zone 10%) so với Giữ cho đỡ tốn tiền. <b>Siết nhẹ</b> = nửa mức đó, dùng đêm 0–6h ngày thường.</div>
   </div>
   <p>Mỗi ngày bot chỉ vặn vài lần — đúng lúc đổi chế độ — chứ không vặn liên tục. Mọi lần đổi chế độ bot làm
     <b>sớm 15 phút</b> (Đẩy từ 6h thì 5h45 đã hạ, về Giữ lúc 10h thì 9h45 đã nâng) vì Shopee cần khoảng 15 phút để đổi giá thầu.</p>
-  <p><b>0h ngày thường — Siết nhẹ</b> (từ 21/11, bot 1.15): mục tiêu = Giữ + nửa bước Siết, 1h về Giữ. Đơn lúc 0h phần lớn là khách đã tìm và
-    để giỏ từ trước, giờ mới chốt — trả thêm tiền không kéo thêm được bao nhiêu: thời bot còn Đẩy 0h, chi 0–2h tăng từ 163k lên 549k/ngày
-    mà phần tiền thêm chỉ ra ROAS ~2,4. Ngày sale vẫn Đẩy 0–1h như dưới.</p>
+  <p><b>Đêm 0–6h</b> (từ 12/12, bot 1.25): ngày thường <b>Siết nhẹ</b> suốt đêm (mục tiêu = Giữ + nửa bước Siết) — đêm thường ROAS khoảng 8
+    khi cả ngày khoảng 9,3. Ngày sale lớn và 3 ngày trước đó thì <b>Siết</b> hẳn: khách để giỏ chờ mã, ba đêm 9–11/12 ROAS chỉ 3,6–5,7; lúc 0h ngày 12.12
+    chi gấp 2,5 lần 11.11 mà doanh số chỉ hơn 13% — đơn 0h là khách đã chọn sẵn, trả thêm tiền không kéo thêm đơn. Bot vào chế độ đêm từ 23h45, 5h45 chuyển sang Đẩy.</p>
   <p><b>Đổi sớm 15 phút</b> (bot 1.16): số 15 phút cho thấy giá thầu đổi ngay sau khi bot sửa, nhưng lượng click cần khoảng 15 phút mới
     lên/xuống hết — nên mọi lần đổi chế độ bot làm sớm 15 phút (Đẩy 5h45, về Giữ 9h45…), tới đúng giờ là đã chạy theo chế độ mới.</p>
   <p><b>Hệ số theo thứ</b> (waxshopvn): cùng mức chi nhưng ROAS thứ 2–4 cao hơn trung bình 2,5–5%, Chủ nhật thấp hơn 7,5% (90 ngày).
@@ -7639,7 +7639,7 @@ function botGuideHtml(d, key){
   <p><b>🧪 Thử xen kẽ</b> (Gôm Butterfly C2 và Akuma Fluffy, từ 20/11): một ngày chạy lịch Đẩy/Giữ/Siết, một ngày <b>đối chứng</b> Giữ cả ngày.
     Hai sản phẩm lệch nhau một ngày. Quanh ngày sale chạy bình thường. Sau 2–3 tuần so hai loại ngày để biết lịch giờ có làm lời hơn không.</p>
   <p><b>📋 Tất cả quảng cáo</b> (cuối trang): mọi quảng cáo của 2 shop, tìm theo tên hoặc ID. Bật <b>Giao bot</b> thì trong 5 phút bot quản
-    quảng cáo đó như các sản phẩm khác (Giữ = chuẩn × 1,2, Đẩy −10%, Siết +15%, 0h Siết nhẹ, sàn = chuẩn × 0,7). Tắt thì bot trả mục tiêu về mức Giữ,
+    quảng cáo đó như các sản phẩm khác (Giữ = chuẩn × 1,2, Đẩy −10%, Siết +15%, đêm 0–6h Siết nhẹ, sàn = chuẩn × 0,7). Tắt thì bot trả mục tiêu về mức Giữ,
     ngân sách về gốc rồi thôi chỉnh. Bot chỉ sửa được quảng cáo sản phẩm có ROAS mục tiêu — quảng cáo nhóm / shop thì hiện "Bot chưa hỗ trợ".
     Viền đỏ = cần xử lý (cắn tiền hôm nay, ROAS 30 ngày dưới 4), viền cam = nên xem (ROAS 30 ngày dưới 7, hôm nay tụt, Đẩy Nhanh khi ROAS thấp),
     viền xanh = cơ hội (sắp hết ngân sách mà ROAS tốt).</p>
@@ -7662,7 +7662,7 @@ function botGuideHtml(d, key){
         <li><b>Mức Giữ</b> = ${botR(c.std)} × ${botR(c.heSoGiu || 1.2)}${dn ? ' ÷ 0,7 (Đẩy Nhanh)' : ''} = ${v(c.base)}${c.thu && c.thu !== 1
           ? ` · hôm nay nhân hệ số thứ ${String(c.thu).replace('.', ',')} → <b>${botR(c.base * c.thu)}</b>` : ''}</li>
         <li><b>Mức Đẩy</b> = ${botR(c.base)} × (1 − ${Math.round(c.stepDown || 0)}%) = ${v(day)} &nbsp;·&nbsp; <b>Mức Siết</b> = ${botR(c.base)} × (1 + ${Math.round(c.stepUp || 0)}%) = ${v(siet)}${
-          (c.plan || []).includes('nhe') ? ` &nbsp;·&nbsp; <b>Siết nhẹ</b> (0h ngày thường) = ${botR(c.base)} × (1 + ${Math.round((c.stepUp || 0) / 2 * 10) / 10}%) = ${v(botMuc(c, 'nhe'))}` : ''}</li>
+          (c.plan || []).includes('nhe') ? ` &nbsp;·&nbsp; <b>Siết nhẹ</b> (đêm 0–6h ngày thường) = ${botR(c.base)} × (1 + ${Math.round((c.stepUp || 0) / 2 * 10) / 10}%) = ${v(botMuc(c, 'nhe'))}` : ''}</li>
         <li><b>Sàn</b> = lớn hơn giữa biên ${c.bienSP ? botR(c.bienSP) : '(chưa điền)'} và ${botR(c.std)} × 0,7 = ${botR((c.std || 0) * 0.7)} → ${v(sanThuc)}${
           dn ? `; quy ra mục tiêu đặt (÷ 0,7) = ${v(sanT)}` : ''}. Mức nào thấp hơn sàn thì bot đặt bằng sàn.</li>
       </ol>
