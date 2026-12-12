@@ -379,4 +379,4 @@ const Gate = (() => {
 })();
 window.Gate = Gate;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "0f4f4676"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/api.js", "d58cf1f6"]);

@@ -260,4 +260,4 @@ const Chart = (() => {
 })();
 window.Chart = Chart;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "0f4f4676"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "d58cf1f6"]);

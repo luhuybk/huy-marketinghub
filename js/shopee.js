@@ -775,4 +775,4 @@ const ShopeeFiles = (() => {
   return {read};
 })();
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/shopee.js", "0f4f4676"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/shopee.js", "d58cf1f6"]);
