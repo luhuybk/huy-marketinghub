@@ -2381,9 +2381,16 @@ function botSave(array $in): array {
   } elseif ($do === 'canh') {
     /* 10/12/2026: bot tự báo lượt hỏng — xem botAlert* bên dưới */
     $loai = (string)($in['loai'] ?? '');
-    if (!in_array($loai, ['dangxuat', 'hong'], true)) return ['error' => 'Loại báo động lạ.'];
+    if (!in_array($loai, ['dangxuat', 'hong', 'may', 'han'], true)) return ['error' => 'Loại báo động lạ.'];
     $tu = botTxt($in['tu'] ?? '', 30);
-    botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
+    $a0 = kvGet('bot_alert', null);
+    $l0 = is_array($a0) ? (string)($a0['loai'] ?? '') : '';
+    $nhe = botAlertNhe($loai);
+    /* thứ tự ưu tiên: bot hỏng (dangxuat / hong ≥ 3 lượt / im) > may > han. Một lượt lỗi lẻ không đè báo động máy. */
+    if ($nhe && !empty($in['het'])) { if ($l0 === $loai) botAlertXong(true); }
+    elseif ($nhe && $l0 !== '' && $l0 !== $loai && !($loai === 'may' && $l0 === 'han')) { /* đang có báo động quan trọng hơn */ }
+    elseif ($loai === 'hong' && botAlertNhe($l0) && (int)($in['lan'] ?? 1) < 3) { /* lỗi lẻ: giữ báo động máy */ }
+    else botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
                 max(1, (int)($in['lan'] ?? 1)));
     $r['canh'] = true;
   } elseif ($do === 'fsale_ban') {
@@ -2472,6 +2479,10 @@ function botFsaleChia(string $text): array {
      {id, loai: dangxuat | hong | im, ly, tu, lan, at, tg, tgN, tgErr}
    - dangxuat / hong: bot gửi do:"canh" mỗi lượt hỏng (tu = lúc bắt đầu hỏng, lan = số lượt liền)
    - im: bot không gửi được số (okAt) quá BOT_IM_PHUT phút — pull của app và cron.php tự soi
+   - may (12/12/2026): máy chủ của bot sắp hết bộ nhớ / ổ đĩa (bot đo 3 lượt liền). Bot VẪN chạy, nên lượt chạy tốt
+     KHÔNG xoá báo động này; chỉ xoá khi bot gửi canh loai may + het. Bot hỏng thật thì báo động hỏng thay chỗ nó.
+   - han (12/12/2026): VPS sắp hết hạn thuê (bot so ngày trong config.may.hanVps). Cũng là loại "nhẹ" như may,
+     nhưng chỉ nhắc Telegram / hiện lại popup mỗi ngày một lần.
    "Chín" (đáng báo) = dangxuat ngay, hong từ lượt thứ 3 (một lượt lỗi lẻ do mạng thì thôi), im luôn.
    Chín thì: Telegram (luồng Shopee Ads) ngay + nhắc mỗi BOT_NHAC_GIO giờ; popup che mọi trang Hub
    (botAlertFor → pull → js botAlertPop). Bot chạy trọn một lượt (state không cờ loi) → tin ✅ + xoá.
@@ -2479,6 +2490,8 @@ function botFsaleChia(string $text): array {
 const BOT_IM_PHUT  = 20;
 const BOT_NHAC_GIO = 2;
 
+function botAlertNhe(string $loai): bool { return $loai === 'may' || $loai === 'han'; }
+function botAlertNhacGiay($a): int { return (is_array($a) && ($a['loai'] ?? '') === 'han' ? 24 : BOT_NHAC_GIO) * 3600; }
 function botAlertChin($a): bool {
   return is_array($a) && !empty($a['loai']) && ($a['loai'] !== 'hong' || (int)($a['lan'] ?? 0) >= 3);
 }
@@ -2492,15 +2505,22 @@ function botAlertLau(string $tu): array {
 function botAlertText(array $a, bool $nhac): string {
   $ten = ['dangxuat' => 'Shopee trên VPS bị ĐĂNG XUẤT — bot QC đã dừng',
           'hong'     => 'Bot QC chạy lỗi liên tục',
-          'im'       => 'Bot QC im lặng — không gửi được số về Hub'][$a['loai']] ?? 'Bot QC hỏng';
+          'im'       => 'Bot QC im lặng — không gửi được số về Hub',
+          'may'      => 'Máy chủ của bot QC sắp hết bộ nhớ',
+          'han'      => 'VPS của bot QC sắp hết hạn'][$a['loai']] ?? 'Bot QC hỏng';
   $cach = ['dangxuat' => 'Mở màn hình VPS (noVNC) rồi đăng nhập lại tài khoản phụ Shopee.',
            'hong'     => 'Kiểm tra nhật ký bot (bot.log) trên VPS.',
-           'im'       => 'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.'][$a['loai']] ?? '';
+           'im'       => 'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.',
+           'may'      => 'Đóng bớt tab thừa hoặc khởi động lại trình duyệt của bot trên VPS.',
+           'han'      => 'Thanh toán hoá đơn gia hạn VPS, xong thì cập nhật ngày hết hạn mới cho bot.'][$a['loai']] ?? '';
   [$lau, $gio] = botAlertLau((string)($a['tu'] ?? ''));
-  return ($nhac ? '⏰ <b>Nhắc lại: ' : '🚨 <b>') . tgEsc($ten) . '</b>'
-    . "\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì."
-    . "\nTừ $gio (đã $lau)" . ((int)($a['lan'] ?? 0) > 0 ? ' · ' . (int)$a['lan'] . ' lượt hỏng' : '')
-    . (($a['ly'] ?? '') !== '' ? "\nLỗi: " . tgEsc($a['ly']) : '')
+  $may = botAlertNhe((string)$a['loai']);
+  return ($nhac ? '⏰ <b>Nhắc lại: ' : ($may ? '⚠️ <b>' : '🚨 <b>')) . tgEsc($ten) . '</b>'
+    . ($a['loai'] === 'han' ? "\nBot VẪN đang chạy. Hết hạn mà chưa gia hạn thì VPS bị tắt: bot QC, bot chat và Flash Sale tự động đều dừng."
+       : ($may ? "\nBot VẪN đang chạy. Nhưng máy cạn hẳn thì trình duyệt của bot sập và bot dừng."
+            : "\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì."))
+    . ($a['loai'] === 'han' ? '' : "\nTừ $gio (đã $lau)" . (!$may && (int)($a['lan'] ?? 0) > 0 ? ' · ' . (int)$a['lan'] . ' lượt hỏng' : ''))
+    . (($a['ly'] ?? '') !== '' ? ($may ? "\n" : "\nLỗi: ") . tgEsc($a['ly']) : '')
     . "\n👉 " . $cach;
 }
 /* gửi vào luồng Shopee Ads (không có chat riêng thì chat chung). Báo động KHÔNG theo giờ nhắc của luồng,
@@ -2517,17 +2537,19 @@ function botAlertNhac(): void {
   $a = kvGet('bot_alert', null);
   if (!botAlertChin($a)) return;
   $tg = (string)($a['tg'] ?? '');
-  if ($tg !== '' && time() - (strtotime($tg) ?: 0) < BOT_NHAC_GIO * 3600) return;
+  if ($tg !== '' && time() - (strtotime($tg) ?: 0) < botAlertNhacGiay($a)) return;
   /* ghi mốc TRƯỚC khi gửi: hai máy cùng pull một lúc thì máy sau thấy mốc mới, không gửi đôi */
   $a['tg'] = gmdate('Y-m-d\TH:i:s\Z'); $a['tgN'] = (int)($a['tgN'] ?? 0) + 1; unset($a['tgErr']);
   kvSet('bot_alert', $a);
   $e = botAlertTg(botAlertText($a, $a['tgN'] > 1));
   /* gửi hỏng (mạng, Telegram chặn…) thì 10 phút sau thử lại, đừng chờ hết 2 giờ */
-  if ($e !== '') { $a['tgErr'] = $e; $a['tg'] = gmdate('Y-m-d\TH:i:s\Z', time() - BOT_NHAC_GIO * 3600 + 600); kvSet('bot_alert', $a); }
+  if ($e !== '') { $a['tgErr'] = $e; $a['tg'] = gmdate('Y-m-d\TH:i:s\Z', time() - botAlertNhacGiay($a) + 600); kvSet('bot_alert', $a); }
 }
 function botAlertSet(string $loai, string $ly, ?string $tu, int $lan): void {
   $now = gmdate('Y-m-d\TH:i:s\Z');
   $a = kvGet('bot_alert', null);
+  /* đổi giữa báo động hỏng ↔ báo động máy/hạn (hoặc may ↔ han): coi như báo động MỚI — mã mới để popup hiện lại, Telegram gửi ngay */
+  if (is_array($a) && !empty($a['loai']) && $a['loai'] !== $loai && (botAlertNhe((string)$a['loai']) || botAlertNhe($loai))) $a = null;
   if (!is_array($a) || empty($a['loai'])) {
     $cu = kvGet('bot_alert_cu', null);           // vừa xoá mà hỏng lại cùng đợt → dùng lại
     $a = (is_array($cu) && $tu !== null && ($cu['tu'] ?? '') === $tu) ? $cu
@@ -2539,14 +2561,17 @@ function botAlertSet(string $loai, string $ly, ?string $tu, int $lan): void {
   kvSet('bot_alert', $a);
   botAlertNhac();
 }
-function botAlertXong(): void {
+function botAlertXong(bool $may = false): void {
   $a = kvGet('bot_alert', null);
   if (!is_array($a) || empty($a['loai'])) return;
+  if (botAlertNhe((string)$a['loai']) !== $may) return;    // báo động máy/hạn chỉ xoá khi bot báo đã ổn, và ngược lại
   kvSet('bot_alert', null);
   kvSet('bot_alert_cu', $a);
   if (!empty($a['tg']) && empty($a['tgErr'])) {   // 🚨 chưa tới được thì ✅ cũng thôi
     [$lau, $gio] = botAlertLau((string)($a['tu'] ?? ''));
-    botAlertTg("✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn $lau (từ $gio). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.");
+    if ($may) botAlertTg($a['loai'] === 'han' ? "✅ <b>VPS của bot QC đã được gia hạn</b>"
+                                               : "✅ <b>Máy chủ của bot QC đã ổn lại</b>\nBộ nhớ / ổ đĩa về mức an toàn sau $lau (từ $gio).");
+    else botAlertTg("✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn $lau (từ $gio). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.");
   }
 }
 /* bot không gửi được số quá BOT_IM_PHUT phút (VPS tắt, cron chết, mất mạng…) — bot không tự báo được */
@@ -2556,7 +2581,8 @@ function botAlertKiemIm(): void {
   if (!empty(botCfg()['paused'])) return;      // chủ bấm dừng thì im là đúng
   if (time() - (strtotime((string)$s['okAt']) ?: time()) < BOT_IM_PHUT * 60) return;
   $a = kvGet('bot_alert', null);
-  if (botAlertChin($a)) { botAlertNhac(); return; }
+  if (botAlertChin($a) && !botAlertNhe((string)$a['loai'])) { botAlertNhac(); return; }
+  if (is_array($a) && botAlertNhe((string)($a['loai'] ?? ''))) $a = null;      // đang báo máy/hạn mà bot im hẳn → đổi sang báo im
   botAlertSet('im', is_array($a) ? (string)($a['ly'] ?? '') : '', is_array($a) && !empty($a['tu']) ? (string)$a['tu'] : (string)$s['okAt'], 0);
 }
 /* phần pull mang về cho app: chỉ người xem được Bot giờ */

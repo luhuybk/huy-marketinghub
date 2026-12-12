@@ -6968,7 +6968,50 @@ function botHoursView(rows, vn, logs){
       <th class="r">${botR(tongA.r)}</th><th class="r">${botR(khoi(B, [...Array(24).keys()]).r)}</th><th></th></tr></tfoot></table></div>`;
   h += `<div class="dim" style="font-size:12px;margin-top:6px">Shopee tính doanh số vào giờ RA ĐƠN chứ không phải giờ click — click lúc 23h mà 0h mới
     mua thì doanh số nằm ở khối 00–01h. Nên đọc theo khối, đừng đọc từng giờ lẻ.</div>`;
+  h += botSaleSo(rows, vn);
   return h;
+}
+/* 12/12/2026: ngày sale lớn (ngày đôi) gần nhất so với ngày đôi trước đó, từng giờ + cộng dồn — để thấy ngay
+   đang chi quá tay hay không (12.12 tới 11h chi gấp 2,4 lần 11.11 mà ROAS thấp hơn hẳn, phải soi kho mới biết).
+   Trong 3 ngày quanh đợt sale thì mở sẵn, sau đó thu gọn lại. */
+function botSaleSo(rows, vn){
+  const doi = dt => +dt.slice(8) === +dt.slice(5, 7);
+  const ngay = Array.from(new Set(rows.map(x => x[1]).filter(dt => doi(dt) && dt <= vn.date))).sort();
+  if (ngay.length < 2) return '';
+  const A = ngay[ngay.length - 1], B = ngay[ngay.length - 2];
+  const ten = dt => +dt.slice(8) + '.' + +dt.slice(5, 7);
+  const gom = d => { const g = Array.from({length:24}, () => ({c:0, g:0, o:0}));
+    rows.forEach(([, date, hh, c, gm, o]) => { if (date === d){ g[hh].c += c; g[hh].g += gm; g[hh].o += o; } }); return g; };
+  const a = gom(A), b = gom(B), homNay = A === vn.date;
+  const cuoi = homNay ? vn.hour : 23;                    // giờ cuối có số của A
+  const tron = homNay ? vn.hour - 1 : 23;                // giờ cuối đã TRỌN của A — cộng dồn chỉ tính tới đây cho công bằng
+  const tong = (g, den) => g.slice(0, den + 1).reduce((t, x) => ({c:t.c + x.c, g:t.g + x.g, o:t.o + x.o}), {c:0, g:0, o:0});
+  const r = x => x.c ? x.g / x.c : null;
+  const tA = tong(a, tron), tB = tong(b, tron), caB = tong(b, 23);
+  const lan = tB.c ? tA.c / tB.c : null;
+  const xau = lan != null && lan >= 1.3 && r(tA) != null && r(tB) != null && r(tA) < r(tB) * 0.85;
+  const soLan = v => v == null ? '—' : '× ' + v.toFixed(1).replace('.', ',');
+  const xa = Math.round((Date.parse(vn.date) - Date.parse(A)) / 864e5);
+  let h = '';
+  if (tron >= 0) h += `<div class="al ${xau ? 'al-warn' : ''}" style="margin-top:8px"><div>${homNay ? `Tới hết ${gioLabel(tron)}` : 'Cả ngày'}:
+      chi <b>${moneyShort(tA.c)}</b>${lan != null ? ` — gấp <b>${lan.toFixed(1).replace('.', ',')} lần</b> ${ten(B)} cùng giờ (${moneyShort(tB.c)})` : ''}
+      · ROAS <b>${botR(r(tA))}</b> (${ten(B)}: ${botR(r(tB))}) · ${tA.o} đơn (${ten(B)}: ${tB.o})${
+      xau ? `<br><span class="dim">Chi nhiều hơn hẳn mà mỗi đồng QC mang về ít hơn — xem giờ nào lệch nhất ở bảng dưới.</span>` : ''}</div></div>`;
+  h += `<div class="tblwrap"><table class="tbl sm"><thead><tr><th>Giờ</th><th class="r">Chi ${ten(A)}</th><th class="r">ROAS</th><th class="r">Đơn</th>
+      <th class="r">Chi ${ten(B)}</th><th class="r">ROAS</th><th class="r">Đơn</th><th class="r">Chi so ${ten(B)}</th></tr></thead><tbody>` +
+    a.map((x, hh) => { const y = b[hh], co = hh <= cuoi, l = co && y.c ? x.c / y.c : null;
+      const te = l != null && l >= 1.5 && r(x) != null && r(y) != null && r(x) < r(y) * 0.8;
+      return `<tr style="cursor:default"><td>${gioLabel(hh)}${homNay && hh === vn.hour ? ' <span class="dim">(đang chạy)</span>' : ''}</td>
+        <td class="r">${co ? moneyShort(x.c) : '—'}</td><td class="r"><b>${co ? botR(r(x)) : '—'}</b></td><td class="r">${co ? x.o : '—'}</td>
+        <td class="r dim">${moneyShort(y.c)}</td><td class="r dim">${botR(r(y))}</td><td class="r dim">${y.o}</td>
+        <td class="r">${l == null ? '—' : `<span class="${te ? 'bad' : ''}">${soLan(l)}</span>`}</td></tr>`; }).join('') +
+    `</tbody><tfoot><tr><th>${homNay ? 'Tới hết ' + gioLabel(tron) : 'Cả ngày'}</th><th class="r">${moneyShort(tA.c)}</th><th class="r">${botR(r(tA))}</th><th class="r">${tA.o}</th>
+      <th class="r">${moneyShort(tB.c)}</th><th class="r">${botR(r(tB))}</th><th class="r">${tB.o}</th><th class="r">${soLan(lan)}</th></tr>${
+      homNay ? `<tr><th>Cả ngày ${ten(B)}</th><th></th><th></th><th></th><th class="r">${moneyShort(caB.c)}</th><th class="r">${botR(r(caB))}</th><th class="r">${caB.o}</th><th></th></tr>` : ''}</tfoot></table></div>
+    <div class="dim" style="font-size:12px;margin-top:6px">Số chữ đỏ: giờ đó chi từ 1,5 lần ${ten(B)} trở lên mà ROAS thấp hơn 20%. Số trong ngày còn đổi vì đơn về trễ.</div>`;
+  const tieuDe = `Ngày sale ${ten(A)} so với ${ten(B)}`;
+  return xa <= 3 ? sectionTitle(tieuDe, `<span class="dim">từng giờ + cộng dồn</span>`) + h
+    : `<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">${tieuDe} <span class="dim" style="font-weight:400">— bấm để mở</span></summary>${h}</details>`;
 }
 
 /* ---- nhật ký gom theo sản phẩm ----
@@ -8173,4 +8216,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "3a7ce02e"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "0f4f4676"]);
