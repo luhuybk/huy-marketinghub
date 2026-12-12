@@ -395,27 +395,33 @@ const BA_KEY = 'kolhub.botAlertAck', BA_LAI = 2;
 function botAlertPop(a){
   let el = document.getElementById('botAlert');
   let ack = {}; try { ack = JSON.parse(localStorage.getItem(BA_KEY) || '{}') || {}; } catch(e){}
-  if (!a || (ack.id === a.id && Date.now() - (ack.at || 0) < BA_LAI * 36e5)){ if (el) el.remove(); return; }
-  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng, không gửi số về Hub'}[a.loai] || 'Bot QC hỏng';
+  const lai = a && a.loai === 'han' ? 24 : BA_LAI;      // hạn VPS: mỗi ngày nhắc một lần là đủ
+  if (!a || (ack.id === a.id && Date.now() - (ack.at || 0) < lai * 36e5)){ if (el) el.remove(); return; }
+  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng, không gửi số về Hub', may:'Máy chủ của bot QC sắp hết bộ nhớ', han:'VPS của bot QC sắp hết hạn'}[a.loai] || 'Bot QC hỏng';
+  const may_ = a.loai === 'may' || a.loai === 'han', han_ = a.loai === 'han';
   const cach = {dangxuat:'Mở màn hình VPS (noVNC) rồi đăng nhập lại tài khoản phụ Shopee.',
                 hong:'Kiểm tra nhật ký bot (bot.log) trên VPS.',
-                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.'}[a.loai] || '';
+                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.',
+                may:'Đóng bớt tab thừa hoặc khởi động lại trình duyệt của bot trên VPS.',
+                han:'Thanh toán hoá đơn gia hạn VPS, xong thì cập nhật ngày hết hạn mới cho bot.'}[a.loai] || '';
   const t = Date.parse(a.tu) || Date.now(), p = Math.max(0, Math.round((Date.now() - t) / 6e4));
   const lau = p >= 1440 ? Math.floor(p / 1440) + ' ngày ' + Math.floor(p % 1440 / 60) + ' giờ'
             : p >= 60 ? Math.floor(p / 60) + ' giờ ' + (p % 60) + ' phút' : p + ' phút';
   const d = new Date(t), z = n => String(n).padStart(2, '0');
   const html = `<div class="ba-box" role="alertdialog" aria-modal="true" aria-labelledby="baTen">
-      <div class="ba-ic">🚨</div>
+      <div class="ba-ic">${may_ ? '⚠️' : '🚨'}</div>
       <div class="ba-ten" id="baTen">${esc(ten)}</div>
-      <div class="ba-sub">Bot QC đã dừng. Mục tiêu ROAS và ngân sách đang <b>đứng yên</b>, không được chỉnh theo giờ.</div>
-      <div class="ba-kv"><span>Từ</span><b>${z(d.getHours())}:${z(d.getMinutes())} ${z(d.getDate())}/${z(d.getMonth() + 1)}</b><span class="dim">· đã ${esc(lau)}${a.lan ? ' · ' + a.lan + ' lượt hỏng' : ''}</span></div>
+      <div class="ba-sub">${han_ ? 'Bot QC <b>vẫn đang chạy</b>. Hết hạn mà chưa gia hạn thì VPS bị tắt: bot QC, bot chat và Flash Sale tự động đều dừng.'
+        : may_ ? 'Bot QC <b>vẫn đang chạy</b>. Nhưng máy cạn hẳn thì trình duyệt của bot sập và bot dừng.'
+        : 'Bot QC đã dừng. Mục tiêu ROAS và ngân sách đang <b>đứng yên</b>, không được chỉnh theo giờ.'}</div>
+      ${han_ ? '' : `<div class="ba-kv"><span>Từ</span><b>${z(d.getHours())}:${z(d.getMinutes())} ${z(d.getDate())}/${z(d.getMonth() + 1)}</b><span class="dim">· đã ${esc(lau)}${a.lan && !may_ ? ' · ' + a.lan + ' lượt hỏng' : ''}</span></div>`}
       ${a.ly ? `<div class="ba-ly">${esc(a.ly)}</div>` : ''}
       <div class="ba-cach">👉 ${esc(cach)}</div>
       <div class="ba-nut">
         ${may('botgio') ? '<button class="btn" data-ba="xem">Xem Bot giờ</button>' : ''}
         <button class="btn ba-ok" data-ba="ok">Đã biết, dùng tiếp</button>
       </div>
-      <div class="ba-ghi dim">Đã gửi Telegram. Chưa sửa xong thì ${BA_LAI} giờ sau hộp này hiện lại.</div>
+      <div class="ba-ghi dim">Đã gửi Telegram. Chưa sửa xong thì ${lai} giờ sau hộp này hiện lại.</div>
     </div>`;
   if (!el){
     el = document.createElement('div'); el.id = 'botAlert'; el.className = 'ba-wrap';

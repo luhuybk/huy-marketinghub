@@ -1687,9 +1687,12 @@ function botSave(inp){
     Object.assign(r, o);
   } else if (dd === 'canh'){
     /* 10/12/2026: bot tự báo lượt hỏng — như botAlert* trong lib.php */
-    if (!['dangxuat', 'hong'].includes(inp.loai)) return {error:'Loại báo động lạ.'};
-    const tu = botTxt(inp.tu, 30);
-    botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
+    if (!['dangxuat', 'hong', 'may', 'han'].includes(inp.loai)) return {error:'Loại báo động lạ.'};
+    const tu = botTxt(inp.tu, 30), a0 = kvGet('bot_alert', null), l0 = (a0 && a0.loai) || '', nhe = botAlertNhe(inp.loai);
+    if (nhe && inp.het){ if (l0 === inp.loai) botAlertXong(true); }
+    else if (nhe && l0 && l0 !== inp.loai && !(inp.loai === 'may' && l0 === 'han')){ /* đang có báo động quan trọng hơn */ }
+    else if (inp.loai === 'hong' && botAlertNhe(l0) && (parseInt(inp.lan, 10) || 1) < 3){ /* lỗi lẻ: giữ báo động máy */ }
+    else botAlertSet(inp.loai, botTxt(inp.ly, 200), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(tu) ? tu : null, Math.max(1, parseInt(inp.lan, 10) || 1));
     r.canh = true;
   } else if (dd === 'fsale_ban'){
     const shop = botTxt(inp.shop, 120);
@@ -1719,6 +1722,8 @@ function botSave(inp){
    Máy thử KHÔNG gửi Telegram thật (dev.sqlite có thể chứa mã bot thật): chỉ in ra console,
    trừ khi chạy với KH_TG_THAT=1. */
 const BOT_IM_PHUT = 20, BOT_NHAC_GIO = 2;
+const botAlertNhe = l => l === 'may' || l === 'han';
+const botAlertNhacMs = a => (a && a.loai === 'han' ? 24 : BOT_NHAC_GIO) * 36e5;
 const botAlertChin = a => !!(a && a.loai && (a.loai !== 'hong' || (a.lan | 0) >= 3));
 function botAlertLau(tu){
   const t = Date.parse(tu) || Date.now(), p = Math.max(0, Math.round((Date.now() - t) / 6e4));
@@ -1728,14 +1733,18 @@ function botAlertLau(tu){
   return [lau, z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) + ' ' + z(d.getUTCDate()) + '/' + z(d.getUTCMonth() + 1)];
 }
 function botAlertText(a, nhac){
-  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT — bot QC đã dừng', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng — không gửi được số về Hub'}[a.loai] || 'Bot QC hỏng';
+  const ten = {dangxuat:'Shopee trên VPS bị ĐĂNG XUẤT — bot QC đã dừng', hong:'Bot QC chạy lỗi liên tục', im:'Bot QC im lặng — không gửi được số về Hub', may:'Máy chủ của bot QC sắp hết bộ nhớ', han:'VPS của bot QC sắp hết hạn'}[a.loai] || 'Bot QC hỏng';
   const cach = {dangxuat:'Mở màn hình VPS (noVNC) rồi đăng nhập lại tài khoản phụ Shopee.', hong:'Kiểm tra nhật ký bot (bot.log) trên VPS.',
-                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.'}[a.loai] || '';
-  const [lau, gio] = botAlertLau(a.tu);
-  return (nhac ? '⏰ <b>Nhắc lại: ' : '🚨 <b>') + tgEsc(ten) + '</b>' +
-    '\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì.' +
-    '\nTừ ' + gio + ' (đã ' + lau + ')' + ((a.lan | 0) > 0 ? ' · ' + (a.lan | 0) + ' lượt hỏng' : '') +
-    (a.ly ? '\nLỗi: ' + tgEsc(a.ly) : '') + '\n👉 ' + cach;
+                im:'VPS hoặc trình duyệt của bot có thể đã tắt hay bị treo. Kiểm tra VPS.',
+                may:'Đóng bớt tab thừa hoặc khởi động lại trình duyệt của bot trên VPS.',
+                han:'Thanh toán hoá đơn gia hạn VPS, xong thì cập nhật ngày hết hạn mới cho bot.'}[a.loai] || '';
+  const [lau, gio] = botAlertLau(a.tu), may = botAlertNhe(a.loai), han = a.loai === 'han';
+  return (nhac ? '⏰ <b>Nhắc lại: ' : may ? '⚠️ <b>' : '🚨 <b>') + tgEsc(ten) + '</b>' +
+    (han ? '\nBot VẪN đang chạy. Hết hạn mà chưa gia hạn thì VPS bị tắt: bot QC, bot chat và Flash Sale tự động đều dừng.'
+     : may ? '\nBot VẪN đang chạy. Nhưng máy cạn hẳn thì trình duyệt của bot sập và bot dừng.'
+         : '\nMục tiêu ROAS và ngân sách đang ĐỨNG YÊN, bot không chỉnh được gì.') +
+    (han ? '' : '\nTừ ' + gio + ' (đã ' + lau + ')' + (!may && (a.lan | 0) > 0 ? ' · ' + (a.lan | 0) + ' lượt hỏng' : '')) +
+    (a.ly ? (may ? '\n' : '\nLỗi: ') + tgEsc(a.ly) : '') + '\n👉 ' + cach;
 }
 /* ⚡ Flash Sale của Shop — bản Node của botFsale() trong api/lib.php */
 function botFsale(inp){
@@ -1774,15 +1783,16 @@ function botAlertTg(text){
 function botAlertNhac(){
   const a = kvGet('bot_alert', null);
   if (!botAlertChin(a)) return;
-  if (a.tg && Date.now() - Date.parse(a.tg) < BOT_NHAC_GIO * 36e5) return;
+  if (a.tg && Date.now() - Date.parse(a.tg) < botAlertNhacMs(a)) return;
   a.tg = botIso(); a.tgN = (a.tgN | 0) + 1; delete a.tgErr;
   kvSet('bot_alert', a);
   const e = botAlertTg(botAlertText(a, a.tgN > 1));
-  if (e){ a.tgErr = e; a.tg = new Date(Date.now() - BOT_NHAC_GIO * 36e5 + 6e5).toISOString().slice(0, 19) + 'Z'; kvSet('bot_alert', a); }
+  if (e){ a.tgErr = e; a.tg = new Date(Date.now() - botAlertNhacMs(a) + 6e5).toISOString().slice(0, 19) + 'Z'; kvSet('bot_alert', a); }
 }
 function botAlertSet(loai, ly, tu, lan){
   const now = botIso();
   let a = kvGet('bot_alert', null);
+  if (a && a.loai && a.loai !== loai && (botAlertNhe(a.loai) || botAlertNhe(loai))) a = null;   // đổi loại hỏng ↔ máy/hạn: báo động mới
   if (!a || !a.loai){
     const cu = kvGet('bot_alert_cu', null);
     a = (cu && tu != null && cu.tu === tu) ? cu : {id:crypto.randomBytes(4).toString('hex'), tu:tu || now, tg:null, tgN:0};
@@ -1792,20 +1802,24 @@ function botAlertSet(loai, ly, tu, lan){
   kvSet('bot_alert', a);
   botAlertNhac();
 }
-function botAlertXong(){
+function botAlertXong(may = false){
   const a = kvGet('bot_alert', null);
   if (!a || !a.loai) return;
+  if (botAlertNhe(a.loai) !== !!may) return;
   kvSet('bot_alert', null); kvSet('bot_alert_cu', a);
   if (a.tg && !a.tgErr){ const [lau, gio] = botAlertLau(a.tu);
-    botAlertTg('✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn ' + lau + ' (từ ' + gio + '). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.'); }
+    if (may) botAlertTg(a.loai === 'han' ? '✅ <b>VPS của bot QC đã được gia hạn</b>'
+      : '✅ <b>Máy chủ của bot QC đã ổn lại</b>\nBộ nhớ / ổ đĩa về mức an toàn sau ' + lau + ' (từ ' + gio + ').');
+    else botAlertTg('✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn ' + lau + ' (từ ' + gio + '). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.'); }
 }
 function botAlertKiemIm(){
   const s = kvGet('bot_seen', null);
   if (!s || !s.okAt || botCfg().paused) return;
   if (Date.now() - Date.parse(s.okAt) < BOT_IM_PHUT * 6e4) return;
   const a = kvGet('bot_alert', null);
-  if (botAlertChin(a)){ botAlertNhac(); return; }
-  botAlertSet('im', (a && a.ly) || '', (a && a.tu) || s.okAt, 0);
+  if (botAlertChin(a) && !botAlertNhe(a.loai)){ botAlertNhac(); return; }
+  const a1 = a && botAlertNhe(a.loai) ? null : a;
+  botAlertSet('im', (a1 && a1.ly) || '', (a1 && a1.tu) || s.okAt, 0);
 }
 function botAlertFor(u){
   if (!khMay(u, 'botgio')) return null;
