@@ -285,4 +285,4 @@ const Sync = (() => {
 })();
 window.Sync = Sync;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/sync.js", "b9140428"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/sync.js", "3a7ce02e"]);

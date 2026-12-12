@@ -2710,7 +2710,38 @@ function chatTables(PDO $pdo): void {
   $pdo->exec('CREATE TABLE IF NOT EXISTS chat_viec (conv TEXT PRIMARY KEY, data TEXT NOT NULL,
       trang TEXT NOT NULL, at TEXT NOT NULL, xong_at TEXT, xong_by TEXT);
     CREATE TABLE IF NOT EXISTS chat_lenh (id INTEGER PRIMARY KEY AUTOINCREMENT, conv TEXT NOT NULL,
-      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);');
+      text TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, trang TEXT NOT NULL, kq TEXT);
+    CREATE TABLE IF NOT EXISTS chat_day (id INTEGER PRIMARY KEY AUTOINCREMENT, hoi TEXT NOT NULL, dap TEXT NOT NULL,
+      by_name TEXT NOT NULL, at TEXT NOT NULL, conv TEXT, xoa_at TEXT, xoa_by TEXT);');
+}
+/* 🎓 Dạy bot: điều người trong shop dạy thêm (khách hỏi gì → trả lời sao). Hub giữ bản gốc;
+   bot gửi `dayVer` nó đang có, lệch với kv chat_day_ver thì Hub trả lại CẢ danh sách còn hiệu lực.
+   Xoá = đánh dấu xoa_at (giữ lại ai dạy, ai xoá). */
+function chatDayList(PDO $pdo): array {
+  $ds = [];
+  foreach ($pdo->query('SELECT id, hoi, dap, by_name, at FROM chat_day WHERE xoa_at IS NULL ORDER BY id')->fetchAll() as $r)
+    $ds[] = ['id' => (int)$r['id'], 'hoi' => $r['hoi'], 'dap' => $r['dap'], 'by' => $r['by_name'], 'at' => $r['at']];
+  return $ds;
+}
+function chatDayVer(): int { return (int)kvGet('chat_day_ver', 0); }
+/* do: 'them' {hoi, dap, conv?} | 'xoa' {id} */
+function chatDay(array $in, string $by): array {
+  $pdo = db(); chatTables($pdo);
+  $do = (string)($in['do'] ?? '');
+  if ($do === 'them') {
+    $hoi = botTxt($in['hoi'] ?? '', 300); $dap = botTxt($in['dap'] ?? '', 1000);
+    if ($hoi === '' || $dap === '') return ['error' => 'Cần điền cả "khách hỏi gì" và "trả lời sao".'];
+    if ((int)$pdo->query('SELECT COUNT(*) FROM chat_day WHERE xoa_at IS NULL')->fetchColumn() >= 300)
+      return ['error' => 'Đã có 300 điều dạy bot — xoá bớt điều cũ rồi thêm.'];
+    $pdo->prepare('INSERT INTO chat_day (hoi, dap, by_name, at, conv) VALUES (?,?,?,?,?)')
+        ->execute([$hoi, $dap, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow(), botTxt($in['conv'] ?? '', 80)]);
+  } elseif ($do === 'xoa') {
+    $st = $pdo->prepare('UPDATE chat_day SET xoa_at = ?, xoa_by = ? WHERE id = ? AND xoa_at IS NULL');
+    $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), (int)($in['id'] ?? 0)]);
+    if (!$st->rowCount()) return ['error' => 'Không thấy điều này (có thể đã xoá rồi).'];
+  } else return ['error' => 'Thao tác lạ.'];
+  kvSet('chat_day_ver', chatDayVer() + 1);
+  return ['ok' => true];
 }
 function chatNow(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function chatGet(PDO $pdo, string $conv): ?array {
@@ -2775,7 +2806,14 @@ function chatBot(array $in): array {
   $pdo->prepare("UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
       WHERE trang = 'cho' AND at < ?")->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 1800)]);
   $lenh = $pdo->query("SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id")->fetchAll();
-  return ['ok' => true, 'n' => $n, 'lenh' => $lenh];
+  $r = ['ok' => true, 'n' => $n, 'lenh' => $lenh, 'dayVer' => chatDayVer()];
+  /* Bot báo bản "điều đã dạy" nó đang giữ — lệch thì gửi lại cả danh sách */
+  if (array_key_exists('dayVer', $in)) {
+    $botVer = (int)$in['dayVer'];
+    if ($botVer !== $r['dayVer']) $r['day'] = array_map(fn($x) => ['id' => $x['id'], 'hoi' => $x['hoi'], 'dap' => $x['dap']], chatDayList($pdo));
+    if ((int)kvGet('chat_day_bot', -1) !== $botVer) kvSet('chat_day_bot', $botVer);
+  }
+  return $r;
 }
 
 /* Trang web: việc chưa xong + việc xong trong 3 ngày, kèm lệnh gửi gần nhất của mỗi hội thoại */
@@ -2791,7 +2829,8 @@ function chatList(): array {
     $ds[] = ['conv' => $r['conv'], 'trang' => $r['trang'], 'at' => $r['at'], 'xong_at' => $r['xong_at'], 'xong_by' => $r['xong_by'],
              'lenh' => $lenh[$r['conv']] ?? null] + (json_decode((string)$r['data'], true) ?: []);
   $bot = kvGet('chat_bot_at', '');
-  return ['items' => $ds, 'botAt' => is_string($bot) ? $bot : ''];
+  return ['items' => $ds, 'botAt' => is_string($bot) ? $bot : '',
+          'day' => chatDayList($pdo), 'dayVer' => chatDayVer(), 'dayBot' => (int)kvGet('chat_day_bot', -1)];
 }
 /* act: 'xong' | 'mo' (mở lại) | 'gui' (nhờ bot gửi `text`) */
 function chatAct(string $conv, string $act, string $text, string $by): array {

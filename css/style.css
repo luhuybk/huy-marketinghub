@@ -1660,6 +1660,12 @@ tr.rv-dang{background:var(--bg3)}
 .cx-ghi{font-size:12.5px}
 .cx-btns{display:flex;flex-wrap:wrap;gap:6px}
 .cx-btns .btn:disabled{opacity:.45;pointer-events:none}
+.cx-day{display:flex;flex-direction:column;gap:5px;margin-top:4px;padding:10px;border:1px dashed var(--line);border-radius:10px;background:var(--bg2)}
+.cx-day label{font-size:12.5px}
+.cx-day-t{font-size:13.5px;font-weight:600}
+.cx-day-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px;font-size:13px}
+.cx-dap{background:color-mix(in srgb,var(--ok,#2e9e5b) 10%,transparent)}
+.cx-xoa{margin-left:auto}
 
 /* ---------------- 🚨 báo động bot QC (botAlertPop) — che mọi trang, trên cả hộp thoại ---------------- */
 .ba-wrap{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.62);backdrop-filter:blur(4px);

@@ -694,6 +694,13 @@ switch ($action) {
     if (isset($r['error'])) fail($r['error']);
     out(['ok' => true] + chatList());
   }
+  /* 🎓 Dạy bot: thêm / xoá một điều bot cần biết — xem chatDay() */
+  case 'chat_day': {
+    requirePerm('chat');
+    $r = chatDay($in, (string)(currentUser()['name'] ?? ''));
+    if (isset($r['error'])) fail($r['error']);
+    out(['ok' => true] + chatList());
+  }
   /* Bot ROAS theo giờ: quyền botgio riêng (từ 21/11/2026 — trước đó đi theo
      Báo cáo Ads, nên nhân viên chưa được mở bot vẫn tự vào xem được) */
   /* ⚡ Flash Sale của Shop (đề xuất + danh sách trên Shopee) — đi theo quyền botgio */

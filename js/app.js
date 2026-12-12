@@ -7016,19 +7016,21 @@ document.addEventListener('paste', e => {
    trong ô (bot hỏi Hub ~20 giây/lần). Dữ liệu ở máy chủ — chat_list/chat_act.
    ============================================================ */
 const SAPO_CHAT = 'https://waxshop.mysapo.net/admin/apps/social-channel/social/all';
-const cx = {items:[], botAt:'', err:'', luc:0, busy:false, nhap:{}, dang:{}};
+const cx = {items:[], botAt:'', err:'', luc:0, busy:false, nhap:{}, dang:{},
+            day:[], dayVer:0, dayBot:-1, dayMo:'', dayNhap:{hoi:'', dap:''}};   /* 🎓 dayMo: conv đang mở ô dạy ('moi' = ô trống ở tab Đã dạy) */
 function ensureChat(){
   if (!window.Server || !Server.authed() || !may('chat')) return;
   if (!cx.busy && (!cx.luc || Date.now() - cx.luc > 25e3)) loadChat();
 }
 async function loadChat(r){
   cx.busy = true; cx.luc = Date.now();
-  try { r = r || await Server.chatList(); cx.items = r.items || []; cx.botAt = r.botAt || ''; cx.err = ''; }
+  try { r = r || await Server.chatList(); cx.items = r.items || []; cx.botAt = r.botAt || ''; cx.err = '';
+        cx.day = r.day || []; cx.dayVer = r.dayVer || 0; cx.dayBot = r.dayBot == null ? -1 : r.dayBot; }
   catch(e){ cx.err = e.message || 'lỗi không rõ'; }
   cx.busy = false;
   /* Đang gõ trong ô trả lời thì không vẽ lại (vẽ lại là mất con trỏ) — chữ đã giữ trong cx.nhap */
   const a = document.activeElement;
-  if (route.page === 'chat' && !(a && a.matches && a.matches('textarea[data-cx]'))) render();
+  if (route.page === 'chat' && !(a && a.matches && a.matches('textarea[data-cx], textarea[data-cxd]'))) render();
 }
 /* Đang ở trang thì tự hỏi lại mỗi 30 giây — có lệnh đang chờ bot gửi thì 8 giây */
 setInterval(() => {
@@ -7039,6 +7041,7 @@ setInterval(() => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el && el.matches && el.matches('textarea[data-cx]')) cx.nhap[el.dataset.cx] = el.value;
+  if (el && el.matches && el.matches('textarea[data-cxd]')) cx.dayNhap[el.dataset.cxd] = el.value;
 });
 const cxGio = t => {
   if (!t) return '';
@@ -7056,7 +7059,7 @@ const CX_NHAN = {gui_bao:'📣 Cần bạn biết', chuyen_ban:'🚨 Chuyển b�
 function viewChat(){
   if (!window.Server || !Server.authed())
     return emptyBox('Mục này cần máy chủ', 'Tin khách lưu trên máy chủ — đăng nhập rồi mở lại.');
-  const tab = ['cho','theo','xong'].includes(ui.cxTab) ? ui.cxTab : 'cho';
+  const tab = ['cho','theo','xong','day'].includes(ui.cxTab) ? ui.cxTab : 'cho';
   const dem = t => cx.items.filter(x => x.trang === t).length;
   const ds = cx.items.filter(x => x.trang === tab)
     .sort((a, b) => tab === 'xong' ? String(b.xong_at).localeCompare(String(a.xong_at)) : (a.tKhach || 0) - (b.tKhach || 0));
@@ -7067,12 +7070,14 @@ function viewChat(){
         <button class="tab ${tab === 'cho' ? 'on' : ''}" data-act="cxtab" data-id="cho">⏳ Chờ trả lời${dem('cho') ? ` <span class="rv-badge">${dem('cho')}</span>` : ''}</button>
         <button class="tab ${tab === 'theo' ? 'on' : ''}" data-act="cxtab" data-id="theo">📌 Cần theo dõi${dem('theo') ? ` <span class="rv-badge">${dem('theo')}</span>` : ''}</button>
         <button class="tab ${tab === 'xong' ? 'on' : ''}" data-act="cxtab" data-id="xong">✅ Đã xong</button>
+        <button class="tab ${tab === 'day' ? 'on' : ''}" data-act="cxtab" data-id="day">🎓 Đã dạy bot${cx.day.length ? ` (${cx.day.length})` : ''}</button>
       </div>
       <div class="dim cx-bot ${botCu ? 'warn' : ''}">${botMs ? (botCu ? '⚠️ Bot chat chưa báo về từ ' + esc(cxGio(botMs)) + ' — nút Gửi sẽ chưa chạy' : '🟢 Bot chat báo về ' + esc(cxGio(botMs))) : '⚠️ Bot chat chưa kết nối với Hub'}
         · <a href="${SAPO_CHAT}" target="_blank" rel="noopener">Mở hộp chat Sapo ↗</a></div>
     </div>`;
   if (cx.err) return dau + `<div class="card"><b class="bad">Không tải được:</b> ${esc(cx.err)}</div>`;
-  if (!cx.luc || (cx.busy && !cx.items.length)) return dau + `<div class="card dim">Đang tải…</div>`;
+  if (!cx.luc || (cx.busy && !cx.items.length && !cx.day.length)) return dau + `<div class="card dim">Đang tải…</div>`;
+  if (tab === 'day') return dau + cxDayView();
   if (!ds.length) return dau + emptyBox(tab === 'cho' ? 'Không có khách nào đang chờ 🎉' : tab === 'theo' ? 'Không còn việc cần theo dõi' : 'Chưa có gì trong 3 ngày qua',
     tab === 'cho' ? 'Tin chào, cảm ơn… bot đã tự trả lời. Tin nào cần bạn sẽ hiện ở đây.' : '');
   return dau + `<div class="cx-list">${ds.map(cxCard).join('')}</div>`;
@@ -7085,6 +7090,8 @@ function cxCard(x){
   const head = `<div class="cx-top"><b>${esc(x.khach || 'Khách')}</b>${ten}
       <span class="dim">· ${esc(x.kenh)} · ${esc(cxGio(x.tKhach))}</span>${nhan ? `<span class="cx-tag cx-${esc(x.hanh_dong)}">${nhan}</span>` : ''}</div>`;
   const bao = x.bao_ban ? `<div class="cx-bao">📌 ${esc(x.bao_ban)}</div>` : '';
+  const day = `<button class="btn sm" data-act="cxday" data-id="${id}" title="Lưu câu hỏi này và câu trả lời đúng để bot tự trả lời lần sau">🎓 Dạy bot</button>`;
+  const dayO = cx.dayMo === x.conv ? cxDayO() : '';
   const ghi = x.ghi_chu ? `<div class="dim cx-ghi">${esc(x.ghi_chu)}</div>` : '';
   if (x.trang === 'cho'){
     const cho = l && l.trang === 'cho';
@@ -7099,7 +7106,8 @@ function cxCard(x){
         <button class="btn sm" data-act="cxchep" data-id="${id}">📋 Chép</button>
         <button class="btn sm" data-act="cxxong" data-id="${id}">✅ Đã xử lý</button>
         <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
-      </div></div>`;
+        ${day}
+      </div>${dayO}</div>`;
   }
   const da = l && l.trang === 'ok' ? `<div class="cx-st">📤 Đã gửi (${esc(l.by)}): ${esc(l.text)}</div>`
     : x.traLoiLuc ? `<div class="cx-st dim">Đã trả lời trong Sapo · ${esc(cxGio(x.traLoiLuc))}</div>` : '';
@@ -7107,10 +7115,39 @@ function cxCard(x){
       <div class="btns cx-btns">
         <button class="btn sm pri" data-act="cxxong" data-id="${id}">✅ Xong việc</button>
         <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
-      </div></div>`;
+        ${day}
+      </div>${dayO}</div>`;
   return `<div class="card cx-card cx-xong">${head}${tin}${bao}${da}
       <div class="dim cx-ghi">Xong ${esc(cxGio(x.xong_at))}${x.xong_by ? ' · ' + esc(x.xong_by) : ''}</div>
-      <div class="btns cx-btns"><button class="btn sm" data-act="cxmo" data-id="${id}">↩ Mở lại</button></div></div>`;
+      <div class="btns cx-btns"><button class="btn sm" data-act="cxmo" data-id="${id}">↩ Mở lại</button>${day}</div>${dayO}</div>`;
+}
+/* 🎓 Dạy bot: ô "khách hỏi gì → trả lời sao". Lưu ở máy chủ (chat_day); bot chat lấy về trong ~20 giây
+   và dùng như một phần sổ tay. Chữ đang gõ giữ trong cx.dayNhap (vẽ lại không mất). */
+function cxDayO(){
+  const n = cx.dayNhap;
+  return `<div class="cx-day">
+      <div class="cx-day-t">🎓 Dạy bot — lần sau gặp câu giống vậy, bot sẽ trả lời theo ý bạn</div>
+      <label class="dim">Khách hỏi gì (viết gọn, bỏ tên khách và mã đơn)</label>
+      <textarea class="inp cx-ta" data-cxd="hoi" data-no-list data-no-autocap rows="2" maxlength="300" placeholder="Vd: Nước hoa tặng kèm có bán chai lớn không">${esc(n.hoi || '')}</textarea>
+      <label class="dim">Bot nên trả lời sao</label>
+      <textarea class="inp cx-ta" data-cxd="dap" data-no-list data-no-autocap rows="3" maxlength="1000" placeholder="Vd: Có bán chai lớn nha, để mình gửi link cho bạn">${esc(n.dap || '')}</textarea>
+      <div class="btns cx-btns">
+        <button class="btn sm pri" data-act="cxdayluu" ${cx.dang.day ? 'disabled' : ''}>💾 Lưu cho bot</button>
+        <button class="btn sm" data-act="cxdayhuy">Huỷ</button>
+      </div></div>`;
+}
+function cxDayView(){
+  const du = cx.dayBot === cx.dayVer;
+  const tt = !cx.day.length && du ? '' : du ? `🟢 Bot đã nhận đủ ${cx.day.length} điều` : '⏳ Bot đang nhận thay đổi (khoảng 20 giây)';
+  const dau = `<div class="cx-day-head"><button class="btn sm pri" data-act="cxdaymoi">➕ Dạy điều mới</button><span class="dim">${tt}</span></div>
+    ${cx.dayMo === 'moi' ? `<div class="card cx-card">${cxDayO()}</div>` : ''}`;
+  if (!cx.day.length) return dau + (cx.dayMo === 'moi' ? '' : emptyBox('Chưa dạy bot điều nào', 'Gặp câu bot trả lời chưa đúng hoặc chưa biết, bấm 🎓 Dạy bot ngay trên thẻ tin khách.'));
+  return dau + `<div class="cx-list">${cx.day.slice().reverse().map(d => `<div class="card cx-card">
+      <div class="cx-tin">👤 ${esc(d.hoi)}</div>
+      <div class="cx-tin cx-dap">💬 ${esc(d.dap)}</div>
+      <div class="cx-top"><span class="dim cx-ghi">${esc(d.by || '')} · ${esc(cxGio(d.at))}</span>
+        <button class="btn sm cx-xoa" data-act="cxdayxoa" data-id="${d.id}">🗑 Xoá</button></div>
+    </div>`).join('')}</div>`;
 }
 async function cxLam(conv, act, text){
   cx.dang[conv] = true; render();
@@ -7133,7 +7170,34 @@ Object.assign(ACTIONS, {
   },
   cxten:  id => { const x = cx.items.find(i => i.conv === id); if (x && x.khach) copyText(x.khach, `Đã chép tên "${x.khach}" — dán vào ô tìm của Sapo`); },
   cxxong: async id => { if (await cxLam(id, 'xong')) toast('Đã chuyển sang Đã xong'); },
-  cxmo:   async id => { await cxLam(id, 'mo'); }
+  cxmo:   async id => { await cxLam(id, 'mo'); },
+  /* 🎓 mở ô dạy trên thẻ: điền sẵn câu khách hỏi gần nhất + câu đang nằm trong ô trả lời (hoặc câu đã gửi) */
+  cxday:  id => {
+    if (cx.dayMo === id){ cx.dayMo = ''; render(); return; }
+    const x = cx.items.find(i => i.conv === id); if (!x) return;
+    const hoi = (x.tin || []).slice().reverse().find(t => t && !/^\[/.test(t)) || '';
+    const dap = x.trang === 'cho' ? (cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '') : (x.lenh && x.lenh.trang === 'ok' ? x.lenh.text : '');
+    cx.dayMo = id; cx.dayNhap = {hoi: hoi.slice(0, 300), dap: dap.slice(0, 1000)}; render();
+  },
+  cxdaymoi: () => { cx.dayMo = cx.dayMo === 'moi' ? '' : 'moi'; cx.dayNhap = {hoi:'', dap:''}; render(); },
+  cxdayhuy: () => { cx.dayMo = ''; render(); },
+  cxdayluu: async () => {
+    const hoi = (cx.dayNhap.hoi || '').trim(), dap = (cx.dayNhap.dap || '').trim();
+    if (!hoi || !dap){ toast('Điền cả hai ô: khách hỏi gì và bot trả lời sao'); return; }
+    cx.dang.day = true; render();
+    try {
+      const r = await Server.chatDay({do:'them', hoi, dap, conv: cx.dayMo === 'moi' ? '' : cx.dayMo});
+      cx.dayMo = ''; cx.dayNhap = {hoi:'', dap:''}; await loadChat(r);
+      toast('Đã lưu — khoảng 20 giây nữa bot sẽ biết');
+    } catch(e){ toast(e.message || 'Không lưu được'); }
+    finally { delete cx.dang.day; render(); }
+  },
+  cxdayxoa: async id => {
+    const d = cx.day.find(i => String(i.id) === String(id)); if (!d) return;
+    if (!await hoiOk('Xoá điều đã dạy?', 'Bot sẽ không còn trả lời theo điều này:\n\n' + d.hoi + '\n→ ' + d.dap, 'Xoá', true)) return;
+    try { await loadChat(await Server.chatDay({do:'xoa', id: d.id})); toast('Đã xoá'); }
+    catch(e){ toast(e.message || 'Không xoá được'); }
+  }
 });
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "b9140428"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "3a7ce02e"]);
