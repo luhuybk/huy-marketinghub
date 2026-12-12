@@ -7605,6 +7605,9 @@ function botGuideHtml(d, key){
   <p><b>Đêm 0–6h</b> (từ 12/12, bot 1.25): ngày thường <b>Siết nhẹ</b> suốt đêm (mục tiêu = Giữ + nửa bước Siết) — đêm thường ROAS khoảng 8
     khi cả ngày khoảng 9,3. Ngày sale lớn và 3 ngày trước đó thì <b>Siết</b> hẳn: khách để giỏ chờ mã, ba đêm 9–11/12 ROAS chỉ 3,6–5,7; lúc 0h ngày 12.12
     chi gấp 2,5 lần 11.11 mà doanh số chỉ hơn 13% — đơn 0h là khách đã chọn sẵn, trả thêm tiền không kéo thêm đơn. Bot vào chế độ đêm từ 23h45, 5h45 chuyển sang Đẩy.</p>
+  <p><b>Ngân sách đêm</b> (từ rạng sáng 14/12, bot 1.26): ngày thường, lượt đầu sau 0h bot hạ ngân sách mỗi quảng cáo còn <b>50%</b> ngân sách ngày,
+    tới <b>5h45</b> mở lại đủ — ví dụ ngày 900k thì đêm 450k. Lý do: từ 20/11 khung 0–6h tiêu 652k mỗi đêm (trước 364k), giá click 2.690đ (trước 1.850đ),
+    ROAS 7,8 (trước 10,7). Để 50% chứ không thấp hơn là để lỡ bot dừng lúc sáng thì quảng cáo vẫn còn tiền chạy. Ngày sale lớn và 3 ngày trước đó vẫn theo túi tiền đêm riêng.</p>
   <p><b>Đổi sớm 15 phút</b> (bot 1.16): số 15 phút cho thấy giá thầu đổi ngay sau khi bot sửa, nhưng lượng click cần khoảng 15 phút mới
     lên/xuống hết — nên mọi lần đổi chế độ bot làm sớm 15 phút (Đẩy 5h45, về Giữ 9h45…), tới đúng giờ là đã chạy theo chế độ mới.</p>
   <p><b>Hệ số theo thứ</b> (waxshopvn): cùng mức chi nhưng ROAS thứ 2–4 cao hơn trung bình 2,5–5%, Chủ nhật thấp hơn 7,5% (90 ngày).
@@ -8216,4 +8219,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "d58cf1f6"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "67eea79e"]);
