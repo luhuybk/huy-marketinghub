@@ -1,5 +1,6 @@
 # Chỉ index.php, cron.php, tg.php, ingest.php, rival.php và img.php được gọi từ ngoài.
 # push_hub.py chỉ phát qua ingest.php?script=1 (đã điền sẵn địa chỉ Hub).
+# xuat.php: cổng tải bản sao dữ liệu để sao lưu, chỉ nhận POST kèm khoá (sai khoá → 404).
 # Cấu hình, thư viện dùng chung và dữ liệu thì không.
 
 <FilesMatch "^(config.*\.php|lib\.php|push_hub\.py|.*\.sqlite.*|.*\.db)$">
