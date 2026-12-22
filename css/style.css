@@ -556,6 +556,13 @@ body.locked .fab,body.nofab .fab{display:none}
   font-size:13px;font-weight:600;box-shadow:var(--shadow);max-width:88vw;text-align:center;
   animation:tin .2s;pointer-events:none}
 @keyframes tin{from{opacity:0;transform:translate(-50%,10px)}}
+/* web vừa có bản mới — nằm dưới hộp thoại, chừa chỗ cho nút ＋ */
+.banmoi{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:70;
+  display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border-radius:12px;background:var(--bg4);color:var(--tx);
+  font-size:13px;line-height:1.35;box-shadow:var(--shadow);border:1px solid var(--line)}
+.banmoi .btn{flex:none}
+body.locked .banmoi{display:none}
+@media (max-width:640px){.banmoi{left:12px;right:82px;transform:none}.banmoi span{flex:1;min-width:0}body.nofab .banmoi{right:12px}}
 
 /* ---------------- cổng đăng nhập ---------------- */
 #gate{position:fixed;inset:0;z-index:300;background:var(--bg);display:grid;place-items:center;padding:22px}

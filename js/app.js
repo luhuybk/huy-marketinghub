@@ -5593,6 +5593,14 @@ function launchStepCustomForm(id){
 }
 
 const ACTIONS = {
+  /* đẩy nốt bản sửa còn trên máy lên máy chủ rồi mới tải lại */
+  'ban-tai': async (id, el) => {
+    el.disabled = true; el.textContent = 'Đang tải…';
+    /* mạng chậm thì cũng chỉ chờ 4 giây: bản sửa còn nằm trong máy, mở lại là đẩy tiếp */
+    try { await Promise.race([Sync.run(true), new Promise(r => setTimeout(r, 4000))]); } catch(e){}
+    location.reload();
+  },
+  'ban-an': () => { banAn = Date.now(); const b = document.getElementById('banmoi'); if (b) b.remove(); },
   nav:  id => go(id),
   navg: id => { menuDoi('dong', id); renderSide(); },
   /* bảng gian hàng ở Tổng quan → Tổng quan QC lọc sẵn gian hàng đó */
@@ -6531,6 +6539,29 @@ function checkBuild(){
     </div>`;
   return false;
 }
+
+/* ============================================================
+   WEB VỪA CÓ BẢN MỚI
+
+   Nhiều người để tab mở cả tuần: máy chủ đã lên bản sửa lỗi mà tab đó vẫn
+   chạy mã cũ. Mỗi lượt đồng bộ máy chủ báo kèm mã bản đang có; lệch thì hiện
+   một thanh nhỏ ở đáy. Chỉ báo, KHÔNG tự tải lại: người ta có thể đang gõ dở.
+   Bấm ✕ thì nghỉ một tiếng rồi nhắc lại.
+   ============================================================ */
+let banAn = 0;
+function banMoi(ban){
+  const dang = window.__KH_BUILD && window.__KH_BUILD[0] && window.__KH_BUILD[0][1];
+  const cu = document.getElementById('banmoi');
+  if (!ban || !dang || ban === dang){ if (cu) cu.remove(); return; }
+  if (cu || Date.now() - banAn < 3600e3) return;
+  const b = document.createElement('div');
+  b.id = 'banmoi'; b.className = 'banmoi'; b.setAttribute('role', 'status');
+  b.innerHTML = `<span>Web có bản mới. Lưu việc đang làm rồi bấm</span>
+    <button class="btn sm pri" data-act="ban-tai">Tải lại</button>
+    <button class="btn sm" data-act="ban-an" aria-label="Để sau" title="Để sau, một tiếng nữa nhắc lại">✕</button>`;
+  document.body.appendChild(b);
+}
+window.banMoi = banMoi;
 
 (async function boot(){
   /* Chờ mọi tệp JS chạy xong rồi mới kiểm phiên bản. Dấu phiên bản nằm ở
@@ -7492,4 +7523,4 @@ Object.assign(ACTIONS, {
   }
 });
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "387f8495"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/app.js", "9507aea2"]);
