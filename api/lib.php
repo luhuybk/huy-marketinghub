@@ -621,6 +621,7 @@ function itemApply(array $ref, array $set, string $todayYmd): array {
 const ING_MAX_PENDING = 5;
 /* Dòng ngày giữ bao lâu — cùng mặc định với adRules.dayKeep phía app */
 const ING_DAY_KEEP = 45;
+const ING_TG_HO = 3;            // số đứng quá chừng này ngày thì không ghi "đổi mục tiêu"
 
 function ingestDevs(): array {
   $d = kvGet('ingest_devs', []);
@@ -781,11 +782,18 @@ function adIngest(string $histCsv, string $campCsv): array {
   foreach ($pdo->query('SELECT shop, cid, roas FROM ad_meta')->fetchAll() as $r) $tgCu[$r['shop'] . "\0" . $r['cid']] = (float)$r['roas'];
   $insL = $pdo->prepare('INSERT INTO ad_tg_log (shop, cid, date, old, new) VALUES (?,?,?,?,?)
       ON CONFLICT(shop, cid, date) DO UPDATE SET new = excluded.new');
+  /* Số đứng lâu rồi mới nhận lại thì mục tiêu đã đổi lúc nào không ai biết:
+     ghi là "đổi hôm nay" thì vạch trên biểu đồ sai chỗ, mà gợi ý nâng mục tiêu
+     cũng im oan mấy ngày. Hở quá ING_TG_HO ngày thì chỉ nhận mức mới, không ghi. */
+  $tgTu = (new DateTime('now', $tz))->modify('-' . ING_TG_HO . ' days')->format('Y-m-d');
+  $tgLien = [];
+  foreach ($pdo->query('SELECT shop, MAX(date) d FROM ad_raw GROUP BY shop')->fetchAll() as $r) $tgLien[$r['shop']] = (string)$r['d'] >= $tgTu;
+  $botChinh = adBotChinh();
   foreach ($meta as $m) {
     $shop = trim((string)($m['shop'] ?? '')); $cid = ingId($m['campaign_id'] ?? '');
     if ($shop === '' || $cid === '') continue;
     $tgMoi = (float)($m['roas_target'] ?? 0);
-    if (isset($tgCu[$shop . "\0" . $cid]) && abs($tgCu[$shop . "\0" . $cid] - $tgMoi) > 0.001)
+    if (!empty($tgLien[$shop]) && !isset($botChinh[$shop . "\0" . $cid]) && isset($tgCu[$shop . "\0" . $cid]) && abs($tgCu[$shop . "\0" . $cid] - $tgMoi) > 0.001)
       $insL->execute([$shop, $cid, $homNay, $tgCu[$shop . "\0" . $cid], $tgMoi]);
     $insM->execute([$shop, $cid, trim((string)($m['title'] ?? '')), (string)($m['type'] ?? ''),
                     (string)($m['state'] ?? ''), (float)($m['roas_target'] ?? 0), ingId($m['item_id'] ?? ''),
@@ -1083,9 +1091,26 @@ const AD_TG_IM   = 14;
 function adTgId(string $shop, string $cid): string {
   return 'tgup_' . substr(sha1($shop . '|' . $cid), 0, 12);
 }
+/* Những chiến dịch bot đang tự chỉnh mục tiêu theo giờ. Mức nhận lúc sáng chỉ là
+   mức của khung giờ đó: ghi "đã đổi mục tiêu" thì ngày nào cũng có một dấu, còn
+   khuyên nâng tay thì khung giờ sau bot lại đè lên. Bot im quá 2 ngày thì coi như
+   không ai chỉnh nữa, gợi ý lại như thường. */
+function adBotChinh(): array {
+  $pdo = db();
+  botTables($pdo);
+  $o = [];
+  $moc = gmdate('Y-m-d\TH:i:s\Z', time() - 2 * 86400);
+  foreach ($pdo->query('SELECT shop, cid, data, at FROM bot_camp')->fetchAll() as $r) {
+    $d = json_decode((string)$r['data'], true);
+    if (is_array($d) && !empty($d['managed']) && ($d['live'] ?? true) !== false && (string)$r['at'] > $moc)
+      $o[$r['shop'] . "\0" . $r['cid']] = true;
+  }
+  return $o;
+}
 function adTgUp(): array {
   $pdo = db();
   adTables($pdo);
+  $botChinh = adBotChinh();
   $tz = new DateTimeZone(KH_TZ);
   $quaCu = (new DateTime('now', $tz))->modify('-' . AD_TG_CU . ' days')->format('Y-m-d');
   $imTu  = (new DateTime('now', $tz))->modify('-' . AD_TG_IM . ' days')->format('Y-m-d');
@@ -1098,6 +1123,7 @@ function adTgUp(): array {
   $out = [];
   foreach ($pdo->query("SELECT * FROM ad_meta WHERE roas > 0 AND state = 'ongoing'")->fetchAll() as $m) {
     $shop = (string)$m['shop']; $cid = (string)$m['cid']; $tg = (float)$m['roas'];
+    if (isset($botChinh[$shop . "\0" . $cid])) continue;
     $den = $cuoi[$shop] ?? '';
     if ($den === '' || $den < $quaCu) continue;
     $tu = (new DateTime($den))->modify('-' . (AD_TG_NGAY - 1) . ' days')->format('Y-m-d');

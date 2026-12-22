@@ -1224,7 +1224,7 @@ async function tgHook(req, res, body){
 
 /* ---------------- nhận số liệu quảng cáo tự động: bản Node của api/ingest.php ----------------
    Cùng luật từng dòng với adIngest() trong api/lib.php. Sửa bên này thì sửa cả bên kia. */
-const ING_MAX_PENDING = 5, ING_DAY_KEEP = 45;
+const ING_MAX_PENDING = 5, ING_DAY_KEEP = 45, ING_TG_HO = 3;
 const ingestDevs = () => { const d = kvGet('ingest_devs', {}); return d && typeof d === 'object' && !Array.isArray(d) ? d : {}; };
 function ingestDevice(tok, label, ip){
   const h = sha(tok), devs = ingestDevs();
@@ -1390,8 +1390,22 @@ const AD_TG_NGAY = 3, AD_TG_VUOT = 1.15, AD_TG_CHI = 45000, AD_TG_DON = 3,
 const ngayCong = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const lam1 = v => Math.round(v * 10) / 10;
 const adTgId = (shop, cid) => 'tgup_' + crypto.createHash('sha1').update(shop + '|' + cid).digest('hex').slice(0, 12);
+/* chiến dịch bot đang tự chỉnh — xem chú thích ở adBotChinh() bên PHP */
+function adBotChinh(){
+  const o = {};
+  try {
+    botTables();
+    const moc = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 19) + 'Z';
+    db().prepare('SELECT shop, cid, data, at FROM bot_camp').all().forEach(r => {
+      let d = {}; try { d = JSON.parse(r.data) || {}; } catch(e){}
+      if (d.managed && d.live !== false && String(r.at) > moc) o[r.shop + '\0' + r.cid] = true;
+    });
+  } catch(e){}
+  return o;
+}
 function adTgUp(){
   const D = db(); adTables(D);
+  const botChinh = adBotChinh();
   const quaCu = ngayCong(vnNow().date, -AD_TG_CU), imTu = ngayCong(vnNow().date, -AD_TG_IM);
   const im = kvGet('ad_tg_mute', {}) || {};
   const cuoi = Object.fromEntries(D.prepare('SELECT shop, MAX(date) d FROM ad_raw GROUP BY shop').all().map(r => [r.shop, String(r.d)]));
@@ -1401,6 +1415,7 @@ function adTgUp(){
   const out = [];
   D.prepare("SELECT * FROM ad_meta WHERE roas > 0 AND state = 'ongoing'").all().forEach(m => {
     const shop = String(m.shop), cid = String(m.cid), tg = +m.roas, den = cuoi[shop] || '';
+    if (botChinh[shop + '\0' + cid]) return;
     if (!den || den < quaCu) return;
     const tu = ngayCong(den, -(AD_TG_NGAY - 1)), c = doi[shop + '\0' + cid] || null;
     if (c && String(c.date) > tu) return;
@@ -1465,10 +1480,13 @@ function adIngest(histCsv, campCsv){
   const tgCu = Object.fromEntries(D.prepare('SELECT shop, cid, roas FROM ad_meta').all().map(r => [r.shop + '\0' + r.cid, +r.roas || 0]));
   const insL = D.prepare(`INSERT INTO ad_tg_log (shop, cid, date, old, new) VALUES (?,?,?,?,?)
       ON CONFLICT(shop, cid, date) DO UPDATE SET new = excluded.new`);
+  const tgTu = ngayCong(homNay, -ING_TG_HO);
+  const tgLien = Object.fromEntries(D.prepare('SELECT shop, MAX(date) d FROM ad_raw GROUP BY shop').all().map(r => [r.shop, String(r.d) >= tgTu]));
+  const botChinh = adBotChinh();
   meta.forEach(m => {
     const shop = String(m.shop || '').trim(), cid = ingId(m.campaign_id);
     const k = shop + '\0' + cid, tgMoi = +m.roas_target || 0;
-    if (shop && cid && k in tgCu && Math.abs(tgCu[k] - tgMoi) > 0.001) insL.run(shop, cid, homNay, tgCu[k], tgMoi);
+    if (shop && cid && tgLien[shop] && !botChinh[k] && k in tgCu && Math.abs(tgCu[k] - tgMoi) > 0.001) insL.run(shop, cid, homNay, tgCu[k], tgMoi);
     if (shop && cid) insM.run(shop, cid, String(m.title || '').trim(), String(m.type || ''), String(m.state || ''),
                               +m.roas_target || 0, ingId(m.item_id), Math.round(+m.budget || 0), Math.round(+m.start_time || 0));
   });

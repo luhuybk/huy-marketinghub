@@ -1505,6 +1505,11 @@ này và nhắc nâng mục tiêu một nhịp.
   theo mức mới mới xét lại. Lịch sử chỉ có từ bản 12/11/2026 trở đi.
 - Số của shop cũ quá 4 ngày (tác vụ buổi sáng ngừng gửi) thì không gợi ý —
   "3 ngày gần nhất" lúc đó đã là chuyện tuần trước.
+- **Chiến dịch bot đang tự chỉnh thì bỏ qua** (`adBotChinh()`, 22/12/2026): mức
+  nhận lúc sáng chỉ là mức của khung giờ đó, nâng tay thì khung sau bot lại đè.
+  Những con này cũng không ghi vào `ad_tg_log`. Bot im quá 2 ngày thì gợi ý lại.
+- **Số đứng lâu mới nhận lại** (quá `ING_TG_HO` = 3 ngày) thì chỉ nhận mức mới,
+  không ghi "đổi mục tiêu": chẳng ai biết đã đổi hôm nào.
 - **Hiện ở ba chỗ**: Radar (nhóm cảnh báo *Nên nâng ROAS mục tiêu* + đoạn giải
   thích và lịch sử đổi trong ngăn chi tiết), trang **Hôm nay** (luồng Shopee
   Ads, nút *Mở ›* mở thẳng ngăn chi tiết chiến dịch đó trong Radar —
