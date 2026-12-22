@@ -148,13 +148,35 @@ const rateChip = (cur, prev, goodUp) => {
    phải làm gì" — khác nhau, và người nhập số liệu cả ngày cần cái thứ hai.
    Cùng danh sách mà Telegram gửi, nên hai bên không thể lệch nhau.
    ============================================================ */
+/* 🩺 Những thứ tự chạy (bot, số quảng cáo, quét đối thủ, sao lưu…): cái nào đang đứng.
+   Ẩn một dòng = thôi nhìn thấy nó trên máy này tới khi nó đổi mức, tối đa 30 ngày. */
+const TT_AN_KEY = 'kolhub.ttAn', TT_AN_NGAY = 30;
+const ttAnDoc = () => { try { return JSON.parse(localStorage.getItem(TT_AN_KEY) || '{}') || {}; } catch(e){ return {}; } };
+function ttCard(){
+  if (!isOwner() || !ttv.ds || !ttv.ds.length) return '';
+  const an = ttAnDoc(), biAn = x => an[x.id] && an[x.id].muc === x.muc && an[x.id].den > Date.now();
+  const thu = {hong:0, cham:1};
+  const loi = ttv.ds.filter(x => x.muc !== 'ok' && !biAn(x)).sort((a, b) => thu[a.muc] - thu[b.muc]);
+  const ok = ttv.ds.filter(x => x.muc === 'ok'), nAn = ttv.ds.filter(x => x.muc !== 'ok' && biAn(x)).length;
+  const duoi = (ok.length ? `<span class="tt-ok">✓ Đang chạy tốt: ${ok.map(x => `<span title="${esc(x.noi)}">${esc(x.ten)}</span>`).join(' · ')}</span>` : '') +
+    (nAn ? ` <button class="tt-an" data-act="tthien">${nAn} mục đang ẩn · hiện lại</button>` : '');
+  if (!loi.length) return duoi ? `<div class="tt-gon">🩺 ${duoi}</div>` : '';
+  return `<div class="card tt"><div class="cardh">🩺 Tình trạng · ${loi.length} thứ cần để mắt</div>${loi.map(x => `
+    <div class="tt-d"><span class="dot ${x.muc === 'hong' ? 'bad' : 'sync tinh'}"></span>
+      <div class="grow"><b>${esc(x.ten)}</b><div class="dim">${esc(x.noi)}</div></div>
+      ${x.go && mayPage(x.go) ? `<button class="btn sm" data-act="ttgo" data-id="${esc(x.id)}">Mở ›</button>` : ''}
+      <button class="btn sm" data-act="ttan" data-id="${esc(x.id)}" title="Thôi hiện dòng này trên máy này (tối đa ${TT_AN_NGAY} ngày, hoặc tới khi nó đổi tình trạng)">Ẩn</button>
+    </div>`).join('')}${duoi ? `<div class="tt-duoi">${duoi}</div>` : ''}</div>`;
+}
+
 function viewToday(){
   const ahead = +(ui.todayAhead || 0);
   const groups = todayTasks(ahead);
   const tong = TG_FEED_IDS.reduce((s,f) => s + groups[f].length, 0);
 
-  let h = `<div class="toolbar">
-    <div class="grow"></div>
+  const thoi = may('improve') ? products().filter(p => !p.archived && spDaThoi(p)).length : 0;
+  const cuoi = thoi ? `<div class="footsum">🔕 Đang thôi nhắc nạp số liệu tuần cho ${thoi} sản phẩm · <button class="tt-an" data-act="naplai">Nhắc lại</button></div>` : '';
+  let h = ttCard() + `<div class="toolbar phai">
     <span class="dim">Nhìn trước</span>
     ${[[0,'hôm nay'],[2,'2 ngày'],[7,'1 tuần']].map(([n,l]) =>
       `<button class="btn sm ${ahead === n ? 'pri' : ''}" data-act="ahead" data-id="${n}">${l}</button>`).join('')}
@@ -163,7 +185,7 @@ function viewToday(){
   if (!tong)
     return h + emptyBox('Không còn việc nào tới hạn',
       ahead ? 'Cả ' + (ahead === 2 ? 'hai ngày' : 'tuần') + ' tới cũng trống. Rảnh thật.'
-            : 'Thử bấm "2 ngày" hoặc "1 tuần" để xem việc sắp tới.');
+            : 'Thử bấm "2 ngày" hoặc "1 tuần" để xem việc sắp tới.') + cuoi;
 
   TG_FEED_IDS.forEach(f => {
     const list = groups[f];
@@ -173,7 +195,7 @@ function viewToday(){
       list.length + ' việc' + (treHan ? ` · <b class="bad">${treHan} đã trễ</b>` : ''));
     h += `<div class="pendlist">` + list.map(taskCard).join('') + `</div></div>`;
   });
-  return h;
+  return h + cuoi;
 }
 
 /* Một việc trong trang Hôm nay. Nút giống hệt bàn phím dưới tin Telegram —
@@ -188,13 +210,17 @@ function taskCard(t){
       <span class="chip ${key === 'overdue' ? 'bad' : key === 'due' ? 'warn' : ''}">${
         d > 0 ? 'còn ' + d + ' ngày' : d === 0 ? 'hôm nay' : 'trễ ' + (-d) + ' ngày'}</span>
     </div>
-    <div class="btns" style="margin-top:10px">
+    ${t.nap ? `<div class="btns" style="margin-top:10px">
+      <button class="btn pri sm" data-act="spimport">📥 Nạp số liệu</button>
+      <button class="btn sm" data-act="naphoan">📅 Nhắc lại sau 7 ngày</button>
+      <div class="grow"></div>
+      <button class="btn sm" data-act="napthoi">🔕 Thôi nhắc…</button></div>` : `<div class="btns" style="margin-top:10px">
       ${t.doneSet ? `<button class="btn pri sm" data-act="taskdone" data-id="${t.id}">${esc(t.doneLabel || '✅ Xong')}</button>` : ''}
       ${t.dueField ? `<button class="btn sm" data-act="taskpush" data-id="${t.id}" data-n="1">📅 +1 ngày</button>
                       <button class="btn sm" data-act="taskpush" data-id="${t.id}" data-n="3">📅 +3 ngày</button>` : ''}
       <div class="grow"></div>
       ${t.ref ? `<button class="btn sm" data-act="taskopen" data-id="${t.id}">Mở ›</button>` : ''}
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -243,12 +269,123 @@ function byLine(rec){
     when ? ' · ' + esc(when) : ''}${rec.seen ? ' · bạn đã xem' : ''}</div>`;
 }
 
+/* ---- số quảng cáo cộng cả gian hàng theo ngày (Server.adNgay → adn) ----
+   Dòng: [chỉ số gian hàng, 'YYYY-MM-DD', chi, GMV, lượt chuyển đổi, lượt bấm, nguồn]. */
+const adnDuoc = () => may('adtong') || may('adreport') || may('ads');
+const adnCo = () => !!(adn.data && adn.data.ngay && adn.data.ngay.length);
+function adnCong(tu, den, shop){
+  const o = {cost:0, gmv:0, conv:0, clk:0, n:0}, ng = new Set();
+  adn.data.ngay.forEach(r => {
+    if (r[1] < tu || r[1] > den || (shop != null && r[0] !== shop)) return;
+    o.cost += r[2]; o.gmv += r[3]; o.conv += r[4]; o.clk += r[5]; ng.add(r[1]);
+  });
+  o.n = ng.size; o.roas = o.cost > 0 ? o.gmv / o.cost : null;
+  return o;
+}
+/* Gian hàng đang có chi (60 ngày gần nhất) mà số đứng lại trước ngày `den` */
+function adnThieu(den){
+  return adn.data.shops.map((t, i) => {
+    let cuoi = '', chi = 0; const tu = addDays(den, -60);
+    adn.data.ngay.forEach(r => { if (r[0] !== i) return; if (r[1] > cuoi) cuoi = r[1]; if (r[1] >= tu) chi += r[2]; });
+    return {t, cuoi, chi};
+  }).filter(x => x.chi > 0 && x.cuoi < den);
+}
+/* Hôm nay tới mấy giờ: chi, doanh thu, ROAS (bot gửi suốt ngày) */
+function adnHomNay(){
+  const h = adnCong(today(), today()), gio = Object.values(adn.data.gio || {}).filter(v => v >= 0);
+  return h.cost > 0 ? `Hôm nay${gio.length ? ' tới ' + Math.min(24, Math.max(...gio) + 1) + ' giờ' : ''}: chi <b>${moneyShort(h.cost)}</b> · doanh thu <b>${moneyShort(h.gmv)}</b> · ROAS <b>${atF1(h.roas)}</b>` : '';
+}
+/* Khối quảng cáo của một tháng. Tháng đang chạy tính tới hết hôm qua (hôm nay chưa trọn
+   ngày), và so với đúng chừng ấy ngày đầu của tháng trước. Trả hai phần: `dau` là các
+   con số (đứng đầu trang), `cuoi` là biểu đồ từng ngày. */
+function dashQc(ym){
+  const nay = today(), dau = monthStart(ym), chay = ym === nay.slice(0, 7);
+  const den = chay ? (nay === dau ? nay : addDays(nay, -1)) : monthEnd(ym);
+  const A = adnCong(dau, den);
+  if (!A.cost && !A.gmv) return {dau:`<div class="card dim">Chưa có số quảng cáo của ${esc(monthLabel(ym).toLowerCase())}.</div>`, cuoi:''};
+  const cuoi = adn.data.ngay.reduce((m, r) => r[1] >= dau && r[1] <= den && r[1] > m ? r[1] : m, '');
+  const td = monthStart(shiftMonth(ym, -1)), tc0 = addDays(td, dayDiff(cuoi) - dayDiff(dau)), tc = tc0 > monthEnd(shiftMonth(ym, -1)) ? monthEnd(shiftMonth(ym, -1)) : tc0;
+  const B = adnCong(td, tc), so = B.cost > 0;
+  const c = (a, b, tot) => so ? atChip(atDd(a, b), tot) + ' ' : '';
+  let h = `<div class="dim dq-ghi">${fmtShort(dau)} – ${fmtShort(cuoi)}${so ? ' · so với ' + fmtShort(td) + ' – ' + fmtShort(tc) : ''}</div>
+  <div class="tiles">
+    ${tile('Chi quảng cáo', moneyShort(A.cost), c(A.cost, B.cost, null) + moneyShort(A.cost / A.n) + '/ngày')}
+    ${tile('Doanh thu từ QC', moneyShort(A.gmv), c(A.gmv, B.gmv, true) + moneyShort(A.gmv / A.n) + '/ngày')}
+    ${tile('ROAS', atF1(A.roas), c(A.roas, B.roas, true) + (so ? 'tháng trước ' + atF1(B.roas) : ''))}
+    ${tile('Lượt chuyển đổi', num(A.conv), c(A.conv, B.conv, true) + (A.conv ? moneyShort(A.cost / A.conv) + ' / lượt' : ''))}
+  </div>`;
+  const hn = chay ? adnHomNay() : '';
+  if (hn) h += `<div class="dq-nay">${hn}</div>`;
+
+  const sh = adn.data.shops.map((t, i) => ({t, a:adnCong(dau, den, i), b:adnCong(td, tc, i)})).filter(x => x.a.cost > 0).sort((x, y) => y.a.cost - x.a.cost);
+  if (sh.length > 1) h += `<div class="tblwrap" style="margin-top:9px"><table class="tbl gon"><thead><tr><th>Gian hàng</th><th class="r">Chi</th><th class="r">Doanh thu</th><th class="r">ROAS</th><th class="r an-dt">Tháng trước</th></tr></thead><tbody>${sh.map(x => `
+    <tr ${may('adtong') ? `data-act="dqshop" data-id="${esc(x.t)}"` : ''}><td><b>${esc(x.t)}</b></td><td class="r">${moneyShort(x.a.cost)}</td><td class="r">${moneyShort(x.a.gmv)}</td>
+      <td class="r"><b>${atF1(x.a.roas)}</b> ${atChip(atDd(x.a.roas, x.b.roas), true)}</td><td class="r an-dt">${atF1(x.b.roas)}</td></tr>`).join('')}</tbody></table></div>`;
+  const th = adnThieu(den);
+  if (th.length) h += `<div class="dim dq-ghi" style="margin-top:7px">Chưa có số: ${th.map(x => esc(x.t) + ' (từ ' + fmtShort(addDays(x.cuoi, 1)) + ')').join(' · ')}</div>`;
+
+  /* từng ngày: cột doanh thu; ROAS là đơn vị khác nên đứng khung riêng, chung trục ngày */
+  const ngay = [];
+  for (let d = dau; d <= cuoi; d = addDays(d, 1)) { const x = adnCong(d, d); ngay.push({label:String(+d.slice(8, 10)), gmv:x.gmv, cost:x.cost, roas:x.roas}); }
+  const ve = ngay.length < 3 ? '' : sectionTitle('Từng ngày trong ' + monthLabel(ym).toLowerCase(), may('adtong') ? `<button data-act="nav" data-id="adtong">Tổng quan QC ›</button>` : '') +
+    `<div class="card pad0"><div class="dq-t">Doanh thu từ quảng cáo</div>${
+      Chart.combo({rows:ngay, height:160, legend:false, bars:[{key:'gmv', label:'Doanh thu từ QC', color:'var(--acc)'}], fmtBar:moneyShort})}
+    <div class="dq-t">ROAS</div>${
+      Chart.combo({rows:ngay, height:125, legend:false, bars:[], lines:[{key:'roas', label:'ROAS', color:'var(--acc2)'}], fmtLine:v => v.toFixed(1).replace('.', ',')})}</div>`;
+  return {dau:h, cuoi:ve};
+}
+
 function viewDash(){
   const ym = ui.month;
   const s  = periodStats(monthStart(ym), monthEnd(ym));
   const al = alerts();
 
   let h = '';
+
+  /* ---- chọn tháng ---- */
+  h += `<div class="sec">Kết quả tháng<span class="ln"></span>
+    <div class="mnav">
+      <button class="iconbtn sm" data-act="month" data-id="-1">‹</button>
+      <b>${esc(monthLabel(ym))}</b>
+      <button class="iconbtn sm" data-act="month" data-id="1">›</button>
+    </div></div>`;
+
+  /* ---- quảng cáo: số của máy chủ (từng ngày, cả gian hàng). Không có — chưa đăng nhập,
+     không có quyền quảng cáo — thì lùi về số tuần nhập tay như trước ---- */
+  const coQc = adnDuoc() && adnCo();
+  const coKoc = !!(kols().length || bookings().length || clips().length);
+  const qc = coQc ? dashQc(ym) : null;
+  if (qc) h += qc.dau;
+  else if (adnDuoc() && adn.busy) h += `<div class="card dim">Đang tải số quảng cáo…</div>`;
+
+  if (coKoc || !coQc){
+    const qcChi = coQc ? adnCong(monthStart(ym), monthEnd(ym)) : null;
+    const tChi = s.kocCost + (qcChi ? qcChi.cost : s.ads.cost), tGmv = s.kocGmv + (qcChi ? qcChi.gmv : s.ads.gmv), tR = tChi ? tGmv / tChi : null;
+    h += `<div class="tiles">
+      ${tile('Chi cho KOC', moneyShort(s.kocCost), s.deals + ' deal · ' + s.clipN + ' clip')}
+      ${coQc ? tile('ROAS từ KOC', xText(s.kocRoas), 'GMV ' + moneyShort(s.kocGmv)) : tile('Chi Shopee Ads', moneyShort(s.ads.cost), s.ads.orders + ' đơn')}
+      ${tile('Tổng chi marketing', moneyShort(tChi), 'cả hai kênh')}
+      ${tile('ROAS chung', xText(tR), 'doanh thu ' + moneyShort(tGmv), tR >= 3 ? 'ok' : tR != null && tR < 1.5 ? 'bad' : '')}
+    </div>`;
+  }
+  if (coKoc){
+    h += `<div class="tiles">
+      ${tile('Lượt xem clip', num(s.views), s.kocCpm != null ? moneyShort(s.kocCpm) + ' / 1000 view' : 'chưa có view')}
+      ${tile('Clip đã lên', String(s.clipN), 'trong tháng')}
+      ${coQc ? '' : tile('ROAS từ KOC', xText(s.kocRoas), 'GMV ' + moneyShort(s.kocGmv)) + tile('ROAS Shopee Ads', xText(s.ads.roas), 'GMV ' + moneyShort(s.ads.gmv))}
+      ${tile('Liên hệ mới', String(s.newContacts), 'trong tháng')}
+    </div>`;
+
+    /* ---- phễu ---- */
+    h += sectionTitle('Phễu — đã đi qua chặng nào', `<button data-act="nav" data-id="pipeline">Mở bảng booking ›</button>`);
+    h += Chart.funnelBar(funnelReached().map(g => ({
+      id:g.stage.id, label:g.stage.label, icon:g.stage.icon, color:g.stage.color, n:g.n, act:'stage'
+    })));
+    const dead = funnel().filter(g => !g.stage.live && g.items.length);
+    if (dead.length)
+      h += `<div class="deadrow">` + dead.map(g =>
+        `<span class="chip ${g.stage.id === 'ghost' ? 'bad' : ''}">${g.stage.icon} ${esc(g.stage.label)}: <b>${g.items.length}</b></span>`).join('') + `</div>`;
+  }
 
   /* ---- cảnh báo ---- */
   if (al.length){
@@ -266,40 +403,10 @@ function viewDash(){
     h += `<div class="allgood">✓ Không có gì trễ hạn. Mọi thứ đang trong tầm kiểm soát.</div>`;
   }
 
-  /* ---- chọn tháng ---- */
-  h += `<div class="sec">Kết quả tháng<span class="ln"></span>
-    <div class="mnav">
-      <button class="iconbtn sm" data-act="month" data-id="-1">‹</button>
-      <b>${esc(monthLabel(ym))}</b>
-      <button class="iconbtn sm" data-act="month" data-id="1">›</button>
-    </div></div>`;
+  if (qc) h += qc.cuoi;
 
-  h += `<div class="tiles">
-    ${tile('Chi cho KOC', moneyShort(s.kocCost), s.deals + ' deal · ' + s.clipN + ' clip')}
-    ${tile('Chi Shopee Ads', moneyShort(s.ads.cost), s.ads.orders + ' đơn')}
-    ${tile('Tổng chi marketing', moneyShort(s.totalCost), 'cả hai kênh')}
-    ${tile('ROAS chung', xText(s.totalRoas), 'doanh thu ' + moneyShort(s.totalGmv), s.totalRoas >= 3 ? 'ok' : s.totalRoas != null && s.totalRoas < 1.5 ? 'bad' : '')}
-  </div>`;
-
-  h += `<div class="tiles">
-    ${tile('Lượt xem clip', num(s.views), s.kocCpm != null ? moneyShort(s.kocCpm) + ' / 1000 view' : 'chưa có view')}
-    ${tile('ROAS từ KOC', xText(s.kocRoas), 'GMV ' + moneyShort(s.kocGmv))}
-    ${tile('ROAS Shopee Ads', xText(s.ads.roas), 'GMV ' + moneyShort(s.ads.gmv))}
-    ${tile('Liên hệ mới', String(s.newContacts), 'trong tháng')}
-  </div>`;
-
-  /* ---- phễu ---- */
-  h += sectionTitle('Phễu — đã đi qua chặng nào', `<button data-act="nav" data-id="pipeline">Mở bảng booking ›</button>`);
-  h += Chart.funnelBar(funnelReached().map(g => ({
-    id:g.stage.id, label:g.stage.label, icon:g.stage.icon, color:g.stage.color, n:g.n, act:'stage'
-  })));
-  const dead = funnel().filter(g => !g.stage.live && g.items.length);
-  if (dead.length)
-    h += `<div class="deadrow">` + dead.map(g =>
-      `<span class="chip ${g.stage.id === 'ghost' ? 'bad' : ''}">${g.stage.icon} ${esc(g.stage.label)}: <b>${g.items.length}</b></span>`).join('') + `</div>`;
-
-  /* ---- quảng cáo theo tuần ---- */
-  const roll = weeklyRollup().slice(-10);
+  /* ---- quảng cáo theo tuần (số nhập tay) — có số từng ngày ở trên rồi thì thôi ---- */
+  const roll = coQc ? [] : weeklyRollup().slice(-10);
   if (roll.length){
     h += sectionTitle('Shopee Ads — toàn bộ sản phẩm', `<button data-act="nav" data-id="ads">Chi tiết ›</button>`);
     const rows = roll.map(r =>
@@ -435,7 +542,7 @@ function viewKols(){
 
   const sorters = {
     score:  (a,b) => (b.score ?? -1) - (a.score ?? -1),
-    follow: (a,b) => followers(b.kol) - followers(a.kol),
+    fans:   (a,b) => followers(b.kol) - followers(a.kol),
     views:  (a,b) => b.stats.views - a.stats.views,
     cpm:    (a,b) => (a.stats.cpm ?? Infinity) - (b.stats.cpm ?? Infinity),
     cost:   (a,b) => b.stats.cost - a.stats.cost,
@@ -461,7 +568,7 @@ function viewKols(){
     <select class="inp sm" data-inp="kolSort">
       <option value="score"  ${ui.kolSort==='score'?'selected':''}>Xếp theo điểm</option>
       <option value="follow" ${ui.kolSort==='follow'?'selected':''}>Ngày liên hệ lại</option>
-      <option value="follow" ${ui.kolSort==='follow'?'selected':''}>Lượt theo dõi</option>
+      <option value="fans"   ${ui.kolSort==='fans'?'selected':''}>Lượt theo dõi</option>
       <option value="views"  ${ui.kolSort==='views'?'selected':''}>Tổng view</option>
       <option value="cpm"    ${ui.kolSort==='cpm'?'selected':''}>Rẻ nhất (CPM)</option>
       <option value="cost"   ${ui.kolSort==='cost'?'selected':''}>Chi nhiều nhất</option>
@@ -5304,7 +5411,7 @@ function revCard(){
   let h = `<div class="explain">Nhân viên <b>không xoá được</b> bảng, việc, sản phẩm hay bất cứ bản ghi nào — máy chủ chặn
     (riêng ảnh xây dựng SP: chỉ xoá được ảnh chính họ tải lên, và ảnh vẫn giữ lại). Còn <b>sửa</b> thì mỗi lần nhân viên ghi đè,
     máy chủ giữ lại bản trước đó <b>90 ngày</b> để bạn hoàn tác ở đây. Ai đó sửa từ <b>40 mục</b> trở lên trong 30 phút thì
-    Telegram (luồng Sản phẩm) báo bạn ngay.</div>
+    trang <b>Hôm nay</b> của bạn báo${tgCfg && tgCfg.hasToken ? ', kèm tin Telegram (luồng Sản phẩm)' : ''}.</div>
     <div class="btns" style="margin:10px 0">${[1, 7, 30, 90].map(d =>
       `<button class="btn sm ${revV.days === d ? 'pri' : ''}" data-act="revdays" data-id="${d}">${d === 1 ? 'Hôm nay' : d + ' ngày'}</button>`).join('')}
       <button class="btn sm" data-act="revreload">↻ Tải lại</button></div>`;
@@ -7758,7 +7865,7 @@ function atVerdict(now, prev){
    vạch xanh = mốc cải tiến, vạch vàng = ROAS mục tiêu đổi. */
 function atChart(D, P, cs, o){
   o = o || {};
-  const W = 760, H = o.h || 210, pl = 40, pr = 52, pt = 12, pb = 24, pw = W - pl - pr, ph = H - pt - pb;
+  const W = Chart.hep() ? 400 : 760, H = o.h || 210, pl = 40, pr = 52, pt = 12, pb = 24, pw = W - pl - pr, ph = H - pt - pb;
   const i0 = Math.max(0, P.N - AT_NGAY_VE), n = P.N - i0, skip = atSkip();
   if (n < 2) return '<div class="chart-empty">Chưa đủ ngày để vẽ</div>';
   const day = [], roll = [];
@@ -7795,12 +7902,30 @@ function atChart(D, P, cs, o){
   s += `<path d="${dd}" class="at-roll"/>`;
   const last = roll.length - 1;
   if (roll[last] != null) s += `<circle cx="${x(last)}" cy="${yR(roll[last])}" r="4" class="at-roll-pt"><title>ROAS 30 ngày tới ${fmtDate(D.dates[P.N - 1])}: ${atF1(roll[last])}</title></circle>`;
-  const buoc = Math.max(1, Math.round(n / 7));
+  const buoc = Math.max(1, Math.round(n / (W < 600 ? 5 : 7)));
   for (let k = 0; k < n; k += buoc) s += `<text x="${x(k)}" y="${H - 6}" class="c-ax" text-anchor="middle">${D.dates[i0 + k].slice(8, 10)}/${D.dates[i0 + k].slice(5, 7)}</text>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img">${s}</svg>
     <div class="at-leg"><span><i class="l1"></i>ROAS 30 ngày trượt${skip ? ' (bỏ ngày sale)' : ''}</span><span><i class="l2"></i>ROAS từng ngày</span><span><i class="l3"></i>Chi QC/ngày (trục phải)</span>${o.tg && o.tg.length ? '<span><i class="l4"></i>Đổi ROAS mục tiêu</span>' : ''}${o.moc && o.moc.length ? '<span><i class="l5"></i>Mốc cải tiến</span>' : ''}</div>`;
 }
 
+/* Số từng chiến dịch đứng lại ở ngày DL: bày số CẢ GIAN HÀNG tới hôm nay do bot gửi, để
+   khỏi mù trong lúc chờ. Phần dưới trang (từng sản phẩm, CTR…) vẫn dừng ở DL. */
+function atMoiNhat(DL, shop, ten){
+  if (shop === -1) return '';
+  const qua = addDays(today(), -1);
+  const ky = [['Hôm nay', today(), today(), qua, qua], ['Hôm qua', qua, qua, addDays(qua, -1), addDays(qua, -1)],
+    ['7 ngày', addDays(qua, -6), qua, addDays(qua, -13), addDays(qua, -7)], ['30 ngày', addDays(qua, -29), qua, addDays(qua, -59), addDays(qua, -30)]];
+  const ds = ky.map(([l, a, b, c, d]) => ({l, A:adnCong(a, b, shop), B:adnCong(c, d, shop), nay:l === 'Hôm nay'}));
+  if (!ds.some(x => x.A.cost > 0)) return '';
+  const th = adnThieu(qua).filter(x => !ten || x.t === ten);
+  return `<div class="card at-moi"><div class="cardh">Số mới nhất, cộng cả gian hàng${ten ? ' · ' + esc(ten) : ''}</div>
+    <div class="tblwrap"><table class="tbl sm gon"><thead><tr><th>Kỳ</th><th class="r">Chi</th><th class="r">Doanh thu</th><th class="r">ROAS</th><th class="r an-dt">Lượt chuyển đổi</th></tr></thead><tbody>${ds.map(x => {
+      const c = (f, tot) => x.nay || !(x.B.cost > 0) ? '' : ' ' + atChip(atDd(f(x.A), f(x.B)), tot);
+      return `<tr><td><b>${x.l}</b>${x.nay ? ' <span class="dim">chưa trọn ngày</span>' : ''}</td><td class="r">${moneyShort(x.A.cost)}${c(o => o.cost, null)}</td><td class="r">${moneyShort(x.A.gmv)}${c(o => o.gmv, true)}</td>
+        <td class="r"><b>${atF1(x.A.roas)}</b>${c(o => o.roas, true)}</td><td class="r an-dt">${num(x.A.conv)}${c(o => o.conv, true)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="dim" style="margin-top:7px">Bot QC gửi suốt ngày; ▲▼ so với kỳ liền trước. Từ đây trở xuống là số từng chiến dịch, mới tới hết ${fmtDate(DL)}.${
+      th.length ? ' Bot không theo ' + th.map(x => esc(x.t)).join(', ') + ' nên gian hàng đó chưa có số mới.' : ''}</div></div>`;
+}
 function viewAdTong(){
   let h = `<div class="toolbar"><div class="grow"></div><button class="btn" data-act="atreload">↻ Tải lại</button></div>`;
   const D = atv.data;
@@ -7817,7 +7942,8 @@ function viewAdTong(){
   const tre = -dayDiff(DL) - 1;
 
   h += `<div class="dim" style="margin:-4px 0 10px">Số quảng cáo tới hết ngày <b>${fmtDate(DL)}</b> · nguồn: tác vụ báo cáo quảng cáo mỗi sáng (cùng số với Radar)${
-    tre > 0 ? ` · <b class="warn">trễ ${tre} ngày — xem tác vụ có chạy không</b>` : ''}</div>`;
+    tre > 0 ? ` · <b class="warn">trễ ${tre} ngày</b>` : ''}</div>`;
+  if (tre > 0 && adnCo()) h += atMoiNhat(DL, sh ? adn.data.shops.indexOf(sh.t) : null, sh ? sh.t : '');
   h += `<div class="chips" style="margin-bottom:8px"><span class="dim" style="align-self:center">Gian hàng:</span>
     <button class="btn sm ${!sh ? 'pri' : ''}" data-act="atshop" data-id="">Tất cả</button>` +
     shops.map(x => `<button class="btn sm ${sh && sh.si === x.si ? 'pri' : ''}" data-act="atshop" data-id="${esc(x.t)}">${esc(x.t)}</button>`).join('') + `</div>`;
@@ -7978,7 +8104,7 @@ function viewMc(D, P, cs, nhieuShop){
 
   mcVt.data = {o: o.map(b => ({ten: b.tip})), s: series.map(x => ({l: x.m.l + (tbNgay && x.m.cd ? ' /ngày' : ''), c: x.m.c, d: !!x.m.d, v: x.vals.map(v => mcFmt(x.m.f, v))}))};
   /* điện thoại: vẽ trên khung hẹp hơn để chữ và nét không bị thu nhỏ còn một nửa */
-  const hep = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
+  const hep = Chart.hep();
   const n = o.length, W = hep ? 400 : 760, pl = hep ? 44 : 52, pr = cfg.cach === 'gop' ? (hep ? 74 : 96) : 10;
   const pw = W - pl - pr, X = k => pl + pw * (k + 0.5) / n;
   const nhanX = (H, pb) => { let s = ''; const buoc = Math.max(1, Math.ceil(n / (hep ? 4 : 8)));
@@ -8223,4 +8349,4 @@ function atDetailHtml(key){
   return h + form + `</div>`;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "c49bdf8c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/views.js", "387f8495"]);

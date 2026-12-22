@@ -1122,9 +1122,70 @@ function wipeLocal(){
   ensure();
 }
 
+/* ---- cất gọn xuống máy (22/12/2026) ----
+   Chrome chỉ cho mỗi trang web 5,24 triệu ký tự trong máy (Safari còn ít hơn).
+   Số quảng cáo theo ngày là hàng nghìn dòng, dòng nào cũng lặp lại tên trường,
+   tên chiến dịch, mã sản phẩm… — riêng nó đã 4,8 triệu ký tự, cả kho 5,87 triệu
+   là vượt trần: persist() hỏng mỗi lần lưu, mọi thứ chỉ còn nằm trong bộ nhớ,
+   đóng tab trước khi đẩy xong là mất.
+
+   Nên lúc cất xuống máy, hai bộ số quảng cáo được gói theo CỘT: giá trị lặp chỉ
+   ghi một lần trong bảng tra, mỗi dòng còn lại vài con số. Mở ra đúng y bản gốc
+   (moGoi(goiLai(x)) = x). Trong bộ nhớ, lúc đồng bộ và trong file xuất sao lưu
+   vẫn là bản ghi bình thường. */
+const GOI_KINDS = ['addays', 'adcamps'];
+function goiLai(rows){
+  const n = rows.length, k = [], vt = new Map();
+  rows.forEach(r => { for (const x in r) if (!vt.has(x)){ vt.set(x, k.length); k.push(x); } });
+  const r = rows.map(() => new Array(k.length));
+  const d = k.map((x, i) => {
+    /* cột nào dòng nào cũng có, và toàn số — hoặc toàn chữ mà gần như không lặp
+       (id) — thì ghi thẳng; còn lại ghi số thứ tự trong bảng tra, −1 = không có */
+    let so = true, chu = true; const khac = new Set();
+    for (const o of rows){
+      const v = o[x];
+      if (typeof v !== 'number' || !isFinite(v)) so = false;
+      if (typeof v !== 'string') chu = false; else khac.add(v);
+      if (!so && !chu) break;
+    }
+    if (so || (chu && khac.size > n / 2)){ rows.forEach((o, j) => { r[j][i] = o[x]; }); return 0; }
+    const bang = [], tra = new Map();
+    rows.forEach((o, j) => {
+      const v = o[x];
+      if (v === undefined){ r[j][i] = -1; return; }
+      const kh = typeof v === 'string' ? 's' + v : JSON.stringify(v);
+      if (!tra.has(kh)){ tra.set(kh, bang.length); bang.push(v); }
+      r[j][i] = tra.get(kh);
+    });
+    return bang;
+  });
+  return {g:1, k, d, r};
+}
+function moGoi(p){
+  if (Array.isArray(p)) return p;
+  if (!p || p.g !== 1 || !Array.isArray(p.r) || !Array.isArray(p.k) || !Array.isArray(p.d)) return [];
+  return p.r.map(a => {
+    const o = {};
+    p.k.forEach((x, i) => {
+      const bang = p.d[i];
+      if (!bang){ o[x] = a[i]; return; }
+      if (a[i] < 0) return;
+      const v = bang[a[i]];
+      o[x] = v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v;
+    });
+    return o;
+  });
+}
+const dbDeCat = () => {
+  const o = Object.assign({}, db);
+  GOI_KINDS.forEach(k => { if (Array.isArray(db[k]) && db[k].length > 60) o[k] = goiLai(db[k]); });
+  return o;
+};
+
 function load(){
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(KEY)); } catch(e){}
+  if (raw) GOI_KINDS.forEach(k => { if (raw[k] && !Array.isArray(raw[k])) raw[k] = moGoi(raw[k]); });
   db = raw ? mergeInto(blank(), raw) : blank();
   migrate(raw || {});
   ensure();
@@ -1737,11 +1798,13 @@ function ensure(){
    thao tác đang làm dở sẽ đứng im mà không báo gì. */
 let _saveWarned = false;
 function persist(){
-  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify(dbDeCat())); return true; }
   catch(e){
     if (!_saveWarned){
       _saveWarned = true;
-      toast('Không lưu được xuống máy — hãy xuất sao lưu ngay và kiểm tra dung lượng trình duyệt');
+      toast(window.Server && Server.authed()
+        ? 'Trình duyệt này hết chỗ lưu tạm. Dữ liệu vẫn gửi lên máy chủ — đợi góc trái báo "đã đồng bộ" rồi hãy đóng tab'
+        : 'Không lưu được xuống máy — hãy xuất sao lưu ngay và kiểm tra dung lượng trình duyệt');
     }
     return false;
   }
@@ -2311,6 +2374,10 @@ const taskPush = (t, n) => t.dueField ? applyTaskSet(t, {[t.dueField]: addDays(t
 const adTg = {tasks:null, luc:0, busy:false};
 /* ⏰ việc "Quét đối thủ" (rvNhac ở api/lib.php) — người có quyền Theo dõi đối thủ */
 const rvNhacV = {tasks:null, luc:0, busy:false};
+/* 🩺 Tình trạng những thứ tự chạy (ttDanhSach ở api/lib.php) — chỉ chủ, trang Hôm nay */
+const ttv = {ds:null, luc:0, busy:false};
+/* Số quảng cáo cộng theo gian hàng + ngày (adNgay ở api/lib.php) — Tổng quan, Tổng quan QC */
+const adn = {data:null, luc:0, busy:false, err:''};
 const serverTasks = () => ((may('adreport') || may('ads')) ? (adTg.tasks || []) : [])
   .concat(may('rival') ? (rvNhacV.tasks || []) : []).filter(t => t && t.id && t.due);
 function todayTasks(days){
@@ -2318,12 +2385,22 @@ function todayTasks(days){
   const out = {};
   TG_FEED_IDS.forEach(f => { out[f] = []; });
   reminderTasks().concat(serverTasks()).forEach(t => {
-    if (t.due > limit) return;
+    if (t.due > limit || t.id.startsWith('imp_load_')) return;
     (out[t.feed] || out.booking).push(t);
   });
+  /* Nạp số liệu tuần: cả danh sách là MỘT việc — ngồi nạp là nạp một lượt. (Telegram vẫn
+     nhận ba dòng từng sản phẩm như reminderTasks() soạn.) */
+  const nap = spDueImport().filter(x => x.due <= limit);
+  if (nap.length){
+    const t = {id:'nap_nhom', feed:'prod', due:nap[0].due, icon:'📥', nap,
+      title: nap.length === 1 ? 'Nạp số liệu tuần cho ' + nap[0].product.name : 'Nạp số liệu tuần cho ' + nap.length + ' sản phẩm',
+      sub: nap.slice(0, 4).map(x => x.product.name + ' (' + x.since + ' ngày)').join(' · ') + (nap.length > 4 ? ' · và ' + (nap.length - 4) + ' sản phẩm nữa' : '')};
+    const i = out.prod.findIndex(x => x.due > t.due);
+    out.prod.splice(i < 0 ? out.prod.length : i, 0, t);
+  }
   return out;
 }
-const todayCount = () => reminderTasks().concat(serverTasks()).filter(t => t.due <= today()).length;
+const todayCount = () => { const g = todayTasks(0); return TG_FEED_IDS.reduce((s, f) => s + g[f].length, 0); };
 
 /* ---- danh bạ sản phẩm cho bot Telegram ----
    Bot cần khớp chữ bạn nhắn ("sunya") với một sản phẩm. Máy chủ không đọc
@@ -4484,12 +4561,16 @@ function spMatch(p, row){
    Hạn = ngày cuối tuần gần nhất + spStale (mặc định 10 ngày, tức là tuần kế
    tiếp đã kết thúc được ba ngày). Nạp xong thì hạn tự đẩy đi, không cần bấm
    gì cả. Không nhắc sản phẩm đang tạm dừng hoặc cân nhắc bỏ — bạn đã quyết
-   không theo dõi nó nữa thì nhắc chỉ là làm phiền. */
+   không theo dõi nó nữa thì nhắc chỉ là làm phiền.
+
+   🔕 Thôi nhắc: spThoiNhac giữ ngày cuối của tuần đã nạp lúc bấm. Nạp thêm tuần mới
+   hơn thì tự nhắc lại — đã quay lại nạp tức là đang theo dõi tiếp. */
+const spDaThoi = p => { const ws = spWeeksOf(p.id); return !!(p.spThoiNhac && ws.length && ws[ws.length - 1].to <= p.spThoiNhac); };
 function spDueImport(){
   const A = db.settings.alerts;
   const n = Math.max(1, +A.spStale || 10);
   return products().filter(p => {
-    if (p.archived || ['paused','drop'].includes(p.spStatus)) return false;
+    if (p.archived || ['paused','drop'].includes(p.spStatus) || spDaThoi(p)) return false;
     return spWeeksOf(p.id).length > 0;
   }).map(p => {
     const ws = spWeeksOf(p.id);
@@ -5037,9 +5118,13 @@ function channelCompare(from, to){
    CẢNH BÁO — thứ đáng tiền nhất trong app: nó đi tìm bạn,
    thay vì bắt bạn mở từng trang ra soi.
    ============================================================ */
+const SP_CU_NGAY = 21;                 // số tuần cũ hơn chừng này thì thôi kết luận từ nó
 function alerts(){
   const A = db.settings.alerts;
   const out = [];
+  /* Mấy dòng cùng một chuyện thì nói một dòng: năm gian hàng cùng thiếu số từ một ngày
+     là MỘT việc, bày năm dòng chỉ đẩy việc thật ra khỏi màn hình. */
+  const gom = (ds, khoa) => Object.values(ds.reduce((o, x) => { (o[khoa(x)] = o[khoa(x)] || []).push(x); return o; }, {}));
 
   bookings().forEach(b => {
     const k = kolOf(b.kolId);
@@ -5136,8 +5221,12 @@ function alerts(){
 
   /* 8. một khúc phễu tụt mạnh so với tuần trước.
      Chỉ báo khúc TỆ NHẤT của mỗi sản phẩm — báo cả năm khúc thì hôm nào
-     cũng đầy màn hình và bạn sẽ thôi đọc, tức là mất luôn cả cái đáng đọc. */
+     cũng đầy màn hình và bạn sẽ thôi đọc, tức là mất luôn cả cái đáng đọc.
+     Tuần gần nhất đã cũ quá thì cũng thôi: cú tụt của hai tháng trước không còn
+     là việc phải xử lý hôm nay (việc cần làm lúc đó là nạp số mới, mục 9). */
   spProducts().forEach(p => {
+    const cuoi = spLastWeek(p.id);
+    if (!cuoi || -dayDiff(cuoi.to) > SP_CU_NGAY) return;
     const d = spDiagnose(p.id);
     if (!d || !d.dropping || d.thin) return;
     const x = d.dropping;
@@ -5148,15 +5237,16 @@ function alerts(){
       sort: 200 + (-x.delta)});
   });
 
-  /* 9. đến hẹn nạp số liệu tuần mới */
-  spDueImport().forEach(x => {
-    if (x.days > 0) return;
-    out.push({level: x.days < -7 ? 'warn' : 'info', kind:'spload', productId:x.product.id,
-      title: x.product.name + ': chưa nạp số liệu ' + x.since + ' ngày',
-      sub: 'tuần cuối đã nạp ' + fmtShort(x.lastWeek.from) + '–' + fmtShort(x.lastWeek.to) +
-           ' · không nạp đều thì mọi so sánh bên dưới đều nhảy qua khoảng trống',
-      sort: 180 + (-x.days)});
-  });
+  /* 9. đến hẹn nạp số liệu tuần mới — nạp là nạp một lượt, nên một dòng cho cả nhóm */
+  const nap = spDueImport().filter(x => x.days <= 0);
+  if (nap.length){
+    const lau = nap.reduce((a, b) => b.since > a.since ? b : a);
+    out.push({level: nap.some(x => x.days < -7) ? 'warn' : 'info', kind:'spload', page:'improve',
+      title: nap.length > 1 ? nap.length + ' sản phẩm chưa nạp số liệu tuần mới' : lau.product.name + ': chưa nạp số liệu ' + lau.since + ' ngày',
+      sub: (nap.length > 1 ? 'lâu nhất là ' + lau.product.name + ', ' + lau.since + ' ngày · ' : '') +
+           'tuần cuối đã nạp ' + fmtShort(lau.lastWeek.from) + '–' + fmtShort(lau.lastWeek.to),
+      sort: 180 + Math.max(...nap.map(x => -x.days))});
+  }
 
   /* 10. sản phẩm mới tới hạn việc kế tiếp */
   dueIdeas().forEach(i => {
@@ -5190,18 +5280,21 @@ function alerts(){
     const nhieuShop = adcampShopIds().length > 1;
     const ten = id => nhieuShop ? shopName(id) + ': ' : '';
 
-    if (may('adreport')) adcampMissingShops().forEach(x => {
+    const tenHet = ds => ds.map(x => shopName(x.shopId)).join(', ');
+    if (may('adreport')) gom(adcampMissingShops(), x => x.ym).forEach(ds => {
+      const x = ds[0], nhieu = ds.length > 1;
       out.push({level:'warn', kind:'adload', page:'adreport', tab:'month',
-        title: ten(x.shopId) + 'chưa nạp file quảng cáo ' + monthLabel(x.ym),
-        sub: 'tháng đã khép sổ mà chưa có số — không nạp thì không biết con nào đang hỏng',
+        title: nhieu ? ds.length + ' gian hàng chưa có số quảng cáo ' + monthLabel(x.ym) : ten(x.shopId) + 'chưa nạp file quảng cáo ' + monthLabel(x.ym),
+        sub: nhieu ? tenHet(ds) : 'tháng đã khép sổ mà chưa có số — không nạp thì không biết con nào đang hỏng',
         sort: 190});
     });
 
-    if (may('adreport')) adDayMissingShops().forEach(x => {
-      const tre = -dayDiff(x.cuoi) - 1;
+    if (may('adreport')) gom(adDayMissingShops(), x => x.cuoi).forEach(ds => {
+      const x = ds[0], nhieu = ds.length > 1, tre = -dayDiff(x.cuoi) - 1;
       out.push({level: tre > 2 ? 'warn' : 'info', kind:'adday', page:'adreport', tab:'day',
-        title: ten(x.shopId) + 'chưa nạp file quảng cáo ngày ' + fmtDate(x.date),
-        sub: 'file gần nhất là ngày ' + fmtDate(x.cuoi) +
+        title: nhieu ? 'Số quảng cáo từng ngày mới tới ' + fmtDate(x.cuoi) : ten(x.shopId) + 'chưa nạp file quảng cáo ngày ' + fmtDate(x.date),
+        sub: nhieu ? ds.length + ' gian hàng' + (tre > 0 ? ' hụt ' + tre + ' ngày' : '') + ': ' + tenHet(ds)
+             : 'file gần nhất là ngày ' + fmtDate(x.cuoi) +
              (tre > 0 ? ' — hụt ' + tre + ' ngày' : '') +
              ' · nạp hằng ngày mới thấy được con nào vừa hỏng hôm qua',
         sort: 185});
@@ -5237,7 +5330,8 @@ function alerts(){
 
     if (may('adreport')) adcampShopIds().forEach(id => {
       const ym = adcampMonths(id)[0];
-      if (!ym) return;
+      /* tháng mới nhất có số mà cũ hơn tháng trước thì thôi — mục "chưa có số" ở trên lo */
+      if (!ym || ym < shiftMonth(today().slice(0, 7), -1)) return;
       const rp = adcampReport(ym, id);
       if (!rp.bad.length) return;
       out.push({level: rp.waste ? 'warn' : 'info', kind:'adcamp', page:'adreport', tab:'month',
@@ -5366,6 +5460,11 @@ function searchAll(q, limit){
       out.push({kind:'kwgo', id:k.id, title:'Từ khoá ' + k.name,
                 sub:KW_STAGE[k.stage].label +
                     (k.volume ? ' · ' + dem(k.volume) + ' lượt tìm/tháng' : '')});
+  });
+  if (may('build')) builds().forEach(b => {
+    if (hit(b.name, b.brand, b.note, b.whoName))
+      out.push({kind:'nav2', id:'build:' + b.id, title:b.name || 'Bảng chưa đặt tên', nhan:'Xây dựng SP',
+                sub:'Bảng xây dựng · ' + BUILD_ST[b.st] + (b.whoName ? ' · ' + b.whoName : '')});
   });
 
   return limit ? out.slice(0, limit) : out;
@@ -6056,4 +6155,4 @@ function rvShopChanges(row){
   return out;
 }
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/state.js", "c49bdf8c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/state.js", "387f8495"]);

@@ -18,6 +18,7 @@ header('X-Content-Type-Options: nosniff');
 const COOKIE      = 'kh_session';
 const SESSION_DAY = 60;      // phiên sống bao lâu
 const FAIL_MAX    = 8;       // sai bao nhiêu lần thì khoá
+const FAIL_TEN    = 25;      // cùng một TÊN sai chừng này lần (gộp mọi địa chỉ) thì khoá tên đó
 const FAIL_WIN    = 900;     // trong bao nhiêu giây (15 phút)
 const PULL_LIMIT  = 500;     // số bản ghi tối đa mỗi lượt kéo về
 
@@ -129,12 +130,16 @@ function requirePerm(string $p): void {
 function clientIp(): string {
   return (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '?');
 }
-function failCount(): int {
+function failCount(string $k = ''): int {
   db()->prepare('DELETE FROM login_fails WHERE at < ?')->execute([time() - FAIL_WIN]);
   $st = db()->prepare('SELECT COUNT(*) c FROM login_fails WHERE ip = ?');
-  $st->execute([clientIp()]);
+  $st->execute([$k !== '' ? $k : clientIp()]);
   return (int)$st->fetch()['c'];
 }
+/* Địa chỉ IP lấy từ một dòng tiêu đề mà người gọi tự viết được, nên đếm theo IP
+   thôi thì ai đổi dòng đó mỗi lần thử là dò mật khẩu mãi không bị khoá. Đếm thêm
+   theo tên đang bị thử — tên thì không đổi được. */
+function failTen(string $name): string { return 'ten:' . mb_substr(khNorm($name), 0, 60, 'UTF-8'); }
 
 /* ---------------- đọc yêu cầu ---------------- */
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail('Chỉ nhận POST', 405);
@@ -164,10 +169,10 @@ switch ($action) {
   }
 
   case 'login': {
-    if (failCount() >= FAIL_MAX)
+    $name = (string)($in['name'] ?? '');
+    if (failCount() >= FAIL_MAX || failCount(failTen($name)) >= FAIL_TEN)
       fail('Sai quá nhiều lần. Thử lại sau 15 phút.', 429);
 
-    $name = (string)($in['name'] ?? '');
     $pw   = (string)($in['password'] ?? '');
 
     /* Cửa cứu hộ: bỏ trống ô tên và gõ mật khẩu trong config.php thì vào
@@ -180,7 +185,9 @@ switch ($action) {
       else                    { $u = userForLogin($name, $pw); }
     }
     if (!$u && !$cuuHo) {
-      db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)')->execute([clientIp(), time()]);
+      $ghi = db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)');
+      $ghi->execute([clientIp(), time()]);
+      $ghi->execute([failTen($name), time()]);
       usleep(400000);                        // làm chậm mỗi lần thử
       $left = max(0, FAIL_MAX - failCount());
       /* Cố ý không nói sai tên hay sai mật khẩu: nói ra là ai cũng dò được
@@ -189,7 +196,7 @@ switch ($action) {
                      : 'Sai quá nhiều lần. Thử lại sau 15 phút.', 401);
     }
 
-    db()->prepare('DELETE FROM login_fails WHERE ip = ?')->execute([clientIp()]);
+    db()->prepare('DELETE FROM login_fails WHERE ip IN (?, ?)')->execute([clientIp(), failTen($name)]);
     db()->exec("DELETE FROM sessions WHERE expires_at < '" . gmdate('c') . "'");
 
     $role = $u ? (($u['role'] ?? '') === 'staff' ? 'staff' : 'owner') : 'owner';
@@ -321,6 +328,7 @@ switch ($action) {
   case 'pull': {
     requireAuth();
     $u = currentUser();
+    khSeen($u);
     /* Kéo theo số thứ tự máy chủ cấp — xem itemsSeq() trong lib.php */
     if (isset($in['after'])) {
       $after = max(0, (int)$in['after']);
@@ -332,9 +340,14 @@ switch ($action) {
       $top = (int)db()->query('SELECT IFNULL(MAX(seq), 0) m FROM items')->fetch()['m'];
       $reset = $after > $top;
       if ($reset) $after = 0;
+      /* Máy kéo từ đầu báo những bộ nó đang trống (bo_xoa): dòng đã xoá của các bộ đó
+         gửi xuống cũng vô ích, bỏ ngay từ câu lệnh cho lần đăng nhập đầu nhanh hơn. */
+      $bo = $reset ? [] : array_values(array_filter(array_slice((array)($in['bo_xoa'] ?? []), 0, 60),
+                                fn($k) => is_string($k) && preg_match('/^[a-z]{1,20}$/', $k)));
       $st = db()->prepare('SELECT kind, item_id, data, updated_at, deleted, seq FROM items
-                           WHERE seq > ? ORDER BY seq ASC LIMIT ' . PULL_LIMIT);
-      $st->execute([$after]);
+                           WHERE seq > ?' . ($bo ? ' AND NOT (deleted = 1 AND kind IN (' . implode(',', array_fill(0, count($bo), '?')) . '))' : '') . '
+                           ORDER BY seq ASC LIMIT ' . PULL_LIMIT);
+      $st->execute(array_merge([$after], $bo));
       $raw = $st->fetchAll();
       /* Con trỏ đi theo dòng ĐÃ ĐỌC, kể cả dòng bị lọc vì quyền — trang lọc
          sạch vẫn tiến được. */
@@ -346,6 +359,9 @@ switch ($action) {
         $rows[] = ['kind' => $r['kind'], 'item_id' => $r['item_id'], 'data' => $data,
                    'updated_at' => $r['updated_at'], 'deleted' => (bool)$r['deleted']];
       }
+      /* Hết trang: nhảy con trỏ qua luôn những dòng vừa bỏ ở cuối bảng. $top đọc trước
+         câu lệnh nên không bao giờ nhảy qua một dòng chưa kịp thấy. */
+      if ($bo && count($raw) < PULL_LIMIT) $cursor = max($cursor, $top);
       out(['ok' => true, 'rows' => $rows, 'cursor' => $cursor, 'reset' => $reset,
            'more' => count($raw) >= PULL_LIMIT, 'now' => gmdate('c'), 'checked' => count($raw),
            'role' => roleOf(), 'name' => $u['name'] ?? '', 'perms' => khPerms($u),
@@ -694,6 +710,27 @@ switch ($action) {
     if (isset($r['error'])) fail($r['error']);
     out(['ok' => true] + chatList());
   }
+  /* Dọn hàng loạt mục Cần theo dõi: {truoc: mốc giờ} = xong hết việc cũ hơn mốc,
+     {mo: [conv…]} = mở lại đúng những việc vừa dọn — xem chatDon() */
+  case 'chat_don': {
+    requirePerm('chat');
+    $r = chatDon($in, (string)(currentUser()['name'] ?? ''));
+    if (isset($r['error'])) fail($r['error']);
+    out(['ok' => true, 'don' => $r['don']] + chatList());
+  }
+  /* 🩺 Tình trạng những thứ tự chạy (trang Hôm nay của chủ) — xem ttDanhSach() */
+  case 'tinh_trang': {
+    requireOwner();
+    out(['ok' => true, 'ds' => ttDanhSach()]);
+  }
+  /* Số quảng cáo cộng theo gian hàng + ngày cho trang Tổng quan — xem adNgay() */
+  case 'ad_ngay': {
+    requireAuth();
+    $co = false;                             // quyền xem Tổng quan không thôi thì chưa đủ
+    foreach (['adtong', 'adreport', 'ads'] as $q) if (khMay(currentUser(), $q)) $co = true;
+    if (!$co) fail('Tài khoản này chưa được xem số quảng cáo.', 403);
+    out(['ok' => true] + adNgay());
+  }
   /* 🎓 Dạy bot: thêm / xoá một điều bot cần biết — xem chatDay() */
   case 'chat_day': {
     requirePerm('chat');
@@ -821,6 +858,7 @@ switch ($action) {
           'chat'  => trim((string)($g['chat'] ?? '')),
           'topic' => trim((string)($g['topic'] ?? '')),
           'hour'  => max(0, min(23, (int)($g['hour'] ?? $oldHour))),
+          'lead'  => max(0, min(30, (int)($g['lead'] ?? $c['feeds'][$f]['lead']))),
         ];
         if ($c['feeds'][$f]['hour'] !== $oldHour) $changedHours[] = $f;
       }

@@ -23,11 +23,16 @@ const Sync = (() => {
   function status(){ return {state, lastError, on:on()}; }
 
   /* ---- gom bản ghi local thành dòng ---- */
+  /* Bản ghi vừa kéo từ máy chủ về mà chưa ai sửa trên máy này thì khỏi đẩy ngược
+     lên (rec → updatedAt lúc kéo về). Không có cái này thì sau mỗi lượt số quảng
+     cáo tự động, máy nào cũng gửi lại y nguyên hàng trăm dòng, và gói gửi vội lúc
+     đóng tab (sendBeacon, trần 64KB) bị đống đó chiếm chỗ. */
+  const tuXa = new WeakMap();
   function localRows(sinceISO){
     const rows = [];
     COLLECTIONS.forEach(kind => {
       db[kind].forEach(rec => {
-        if (sinceISO && rec.updatedAt <= sinceISO) return;
+        if (sinceISO && (rec.updatedAt <= sinceISO || tuXa.get(rec) === rec.updatedAt)) return;
         rows.push({kind, item_id:rec.id, data:rec, updated_at:rec.updatedAt, deleted:!!rec.deleted});
       });
     });
@@ -46,20 +51,49 @@ const Sync = (() => {
     }
   };
 
-  /* ---- nhận một dòng từ xa vào kho local ---- */
-  function absorb(row){
-    const kind = KIND_ALIAS[row.kind] || row.kind;
-    if (!COLLECTIONS.includes(kind)) return 0;
-    const data = UPGRADE[row.kind] ? UPGRADE[row.kind](row.data || {}) : row.data;
-
-    const arr = db[kind];
-    const i = arr.findIndex(x => x.id === row.item_id);
-    const remote = Object.assign({}, data, {
-      id: row.item_id, updatedAt: row.updated_at, deleted: !!row.deleted
+  /* ---- nhận một trang từ xa vào kho local ----
+     Tra vị trí bằng bảng dựng một lần cho cả trang, không dò từng dòng: kho số
+     quảng cáo hàng nghìn dòng mà dò tuần tự thì một lượt kéo dài đứng máy vài giây.
+     Dòng ĐÃ XOÁ của hai bộ số quảng cáo (GOI_KINDS) thì bỏ hẳn khỏi máy thay vì giữ
+     lại dấu xoá — số cũ hơn 45 ngày bị dọn mỗi sáng, giữ dấu là kho phình mãi. Máy
+     chủ vẫn giữ đủ dấu xoá. */
+  function absorbAll(rows){
+    const vt = {}, bo = {};
+    let n = 0;
+    rows.forEach(row => {
+      const kind = KIND_ALIAS[row.kind] || row.kind;
+      if (!COLLECTIONS.includes(kind)) return;
+      const data = UPGRADE[row.kind] ? UPGRADE[row.kind](row.data || {}) : row.data;
+      const arr = db[kind];
+      const tra = vt[kind] || (vt[kind] = new Map(arr.map((x, i) => [x.id, i])));
+      const i = tra.has(row.item_id) ? tra.get(row.item_id) : -1;
+      const remote = Object.assign({}, data, {
+        id: row.item_id, updatedAt: row.updated_at, deleted: !!row.deleted
+      });
+      const rac = remote.deleted && GOI_KINDS.includes(kind);
+      if (i < 0){
+        if (rac) return;
+        tra.set(remote.id, arr.length); arr.push(remote);
+      } else if ((arr[i].updatedAt || '') < remote.updatedAt){
+        arr[i] = remote;
+        if (rac) (bo[kind] = bo[kind] || new Set()).add(remote);
+      } else return;
+      /* đổi tên bộ (KIND_ALIAS) thì vẫn phải đẩy lại, để máy chủ có bản mang tên mới */
+      if (row.kind === kind) tuXa.set(remote, remote.updatedAt);
+      n++;
     });
-    if (i < 0){ arr.push(remote); return 1; }
-    if ((arr[i].updatedAt || '') < remote.updatedAt){ arr[i] = remote; return 1; }
-    return 0;
+    Object.keys(bo).forEach(k => { db[k] = db[k].filter(x => !bo[k].has(x)); });
+    return n;
+  }
+  /* Dòng số quảng cáo xoá NGAY TRÊN MÁY NÀY (dọn số cũ lúc nạp file tay): đẩy lên
+     xong rồi thì cũng bỏ hẳn. */
+  function boRac(){
+    const m = db.meta.srvPush || '';
+    if (!m) return;
+    GOI_KINDS.forEach(k => {
+      if (db[k].some(x => x.deleted && (x.updatedAt || '') <= m))
+        db[k] = db[k].filter(x => !(x.deleted && (x.updatedAt || '') <= m));
+    });
   }
 
   /* Mốc đẩy không được vượt quá giờ của CHÍNH máy này lúc bắt đầu đẩy.
@@ -120,8 +154,15 @@ const Sync = (() => {
   async function doPull(){
     let after = typeof db.meta.srvSeq === 'number' ? db.meta.srvSeq : 0;
     let changed = 0, guard = 0;
+    /* Kéo từ đầu: bộ nào trên máy đang trống thì khỏi nhận những dòng đã xoá của nó */
+    const trong = after ? [] : COLLECTIONS.filter(k => !db[k].length);
+    /* Máy vừa đăng nhập, chưa có gì ngoài bộ mặc định: kéo xong thì mọi thứ trên máy
+       đều từ máy chủ mà ra → đặt luôn mốc đẩy, đừng gửi ngược cả kho lên lại. Lùi một
+       mili giây để bản sửa đầu tiên không trùng đúng mốc. */
+    const moiTinh = !after && COLLECTIONS.every(k => db[k].every(r => (r.updatedAt || '') <= MOC_MAC_DINH));
+    const batDau = new Date(Date.now() - 1).toISOString();
     while (guard++ < 400){
-      const d = await Server.pull(db.meta.srvPull || '', after);
+      const d = await Server.pull(db.meta.srvPull || '', after, trong);
       if (typeof d.cursor !== 'number') return doPullOld();      /* máy chủ còn bản cũ */
       Server.notePerms(d);
       /* 🚨 bot QC hỏng → popup che mọi trang (botAlertPop trong app.js). Máy chủ cũ không gửi khoá này thì thôi. */
@@ -129,7 +170,7 @@ const Sync = (() => {
       if (Server.takeWhoChanged()) return 'reset';
       /* máy chủ vừa dựng lại / khôi phục từ sao lưu: lượt sau đẩy lại toàn bộ */
       if (d.reset) db.meta.srvHealed = false;
-      d.rows.forEach(r => { changed += absorb(r); });
+      changed += absorbAll(d.rows);
       /* Con trỏ đi theo dòng máy chủ ĐÃ ĐỌC, kể cả dòng bị lọc vì quyền,
          nên một trang rỗng vẫn tiến. Không tiến được nữa thì dừng, đừng gọi
          lại mãi một chỗ. */
@@ -137,6 +178,7 @@ const Sync = (() => {
       after = d.cursor;
       if (!d.more || !tien) break;
     }
+    if (moiTinh && !db.meta.srvPush) db.meta.srvPush = batDau;
     db.meta.srvSeq = after;
     db.meta.lastPull = now();
     return changed;
@@ -152,7 +194,7 @@ const Sync = (() => {
          nằm trong máy sẽ không tự biến mất chỉ vì máy chủ thôi gửi nó. */
       Server.notePerms(d);
       if (Server.takeWhoChanged()) return 'reset';
-      d.rows.forEach(r => { changed += absorb(r); });
+      changed += absorbAll(d.rows);
       if (d.rows.length){
         const max = d.rows.reduce((m,r) => r.updated_at > m ? r.updated_at : m, cursor);
         if (max === cursor && !d.more) break;      // không tiến thêm được nữa
@@ -190,12 +232,21 @@ const Sync = (() => {
     lastTasks = json;
   }
 
+  /* Đang đồng bộ dở mà có người sửa tiếp: lượt này đã gom dữ liệu xong nên không
+     mang bản sửa đó theo. Ghi nhớ để chạy thêm một lượt ngay sau khi xong, thay vì
+     để nó nằm chờ tới nhịp 45 giây kế tiếp. */
+  let lamLai = false;
   async function run(silent){
-    if (!on() || state === 'syncing') return;
+    if (!on()) return;
+    if (state === 'syncing'){ if (dirty) lamLai = true; return; }
     setState('syncing');
+    /* Hạ cờ TRƯỚC khi gom dữ liệu: bản sửa chen vào lúc đang gửi sẽ tự dựng cờ lại.
+       Hạ sau khi gửi xong thì cờ của nó bị xoá mất, đóng tab ngay lúc đó là flush()
+       tưởng không còn gì để gửi. */
+    dirty = false;
     try {
-      await doPush();
-      dirty = false;
+      try { await doPush(); } catch(e){ dirty = true; throw e; }
+      boRac();
       let changed = await doPull();
       /* Quyền đổi giữa chừng: xoá hết rồi kéo lại đúng một lần nữa. Chỉ một
          lần — nếu lượt thứ hai lại báo đổi nữa thì có gì đó sai, và lặp vô
@@ -217,9 +268,11 @@ const Sync = (() => {
       persist();
       try { await pushReminders(); } catch(e){}   /* nhắc lỗi thì cũng đừng làm hỏng đồng bộ */
       setState('idle');
-      if (changed && window.render) render();
+      if (changed && window.renderNen) renderNen();
       if (!silent) toast(changed ? 'Đã đồng bộ · ' + changed + ' thay đổi' : 'Đã đồng bộ');
+      if (lamLai){ lamLai = false; if (dirty){ clearTimeout(pushTimer); pushTimer = setTimeout(() => run(true), 300); } }
     } catch(e){
+      lamLai = false;
       setState('error', e.message || String(e));
       if (!silent) toast('Lỗi đồng bộ: ' + (e.message || e));
     }
@@ -285,4 +338,4 @@ const Sync = (() => {
 })();
 window.Sync = Sync;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/sync.js", "c49bdf8c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/sync.js", "387f8495"]);

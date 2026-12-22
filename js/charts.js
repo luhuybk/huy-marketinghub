@@ -11,7 +11,12 @@
 
 const Chart = (() => {
 
-  const W = 760;                       // hệ toạ độ cố định, co giãn theo khung chứa
+  /* Hệ toạ độ của hình, co giãn theo khung chứa: 760 trên máy tính, 400 trên điện thoại.
+     Để nguyên 760 thì trên màn hình 375 hình thu còn chưa tới một nửa, chữ trên trục chỉ
+     còn 4px — có cũng như không. Mỗi hàm vẽ gọi chonKhung() trước khi tính toạ độ. */
+  const hep = () => typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
+  let W = 760;
+  const chonKhung = () => { W = hep() ? 400 : 760; };
   const esc2 = s => String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
@@ -42,11 +47,12 @@ const Chart = (() => {
     const bars  = o.bars || [];
     const lines = o.lines || [];
     const H     = o.height || 230;
+    chonKhung();
     /* Không có cột thì đường chiếm luôn trục TRÁI. Để nguyên trục trái cho cột
        khi chẳng có cột nào sẽ in ra một thang 0 · 0,25 · 0,5 chẳng của ai. */
     const chiDuong = !bars.length && lines.length > 0;
     const coTrucPhai = bars.some(x => x.axis === 'r') || (lines.length && !chiDuong);
-    const padL = 56, padR = coTrucPhai ? 62 : 14, padT = 14, padB = 34;
+    const padL = W < 600 ? 46 : 56, padR = coTrucPhai ? (W < 600 ? 48 : 62) : 14, padT = 14, padB = 34;
     const plotW = W - padL - padR, plotH = H - padT - padB;
 
     if (!rows.length)
@@ -74,6 +80,7 @@ const Chart = (() => {
     const yBR   = v => padT + plotH - (Math.max(0, +v || 0) / (maxBarR || 1)) * plotH;
     const yL    = v => padT + plotH - (Math.max(0, +v || 0) / maxLine) * plotH;
     const cx    = i => padL + bw * i + bw / 2;
+    const soCach = Math.max(1, Math.ceil(30 / bw));      // số ghi trên đường: chật quá thì cách quãng, luôn giữ kỳ mới nhất
 
     let s = '';
 
@@ -121,7 +128,7 @@ const Chart = (() => {
            chữ, nên số vẫn đọc được khi nó nằm đè lên đường kẻ hoặc lên chính
            đường biểu đồ. Không có vành này thì chữ chìm hẳn — đúng chuyện đã
            xảy ra ở bản trước. */
-        if (l.showValue)
+        if (l.showValue && (rows.length - 1 - p.i) % soCach === 0)
           s += `<text x="${cx(p.i).toFixed(1)}" y="${(yL(p.v)-11).toFixed(1)}"
                       class="c-val c-ax-c" fill="${l.color}"
                       stroke="var(--bg2)" stroke-width="3.5" stroke-linejoin="round"
@@ -139,12 +146,14 @@ const Chart = (() => {
     });
 
     /* nhãn trục ngang — nhiều cột quá thì bỏ bớt cho khỏi chồng chữ */
-    const step = Math.ceil(rows.length / 12);
+    const step = Math.ceil(rows.length / (W < 600 ? 6 : 12));
     rows.forEach((r, i) => {
       if (i % step) return;
       s += `<text x="${cx(i).toFixed(1)}" y="${H-12}" class="c-ax c-ax-c">${esc2(r.label)}</text>`;
     });
 
+    /* o.legend === false: chỉ một chỉ số và tiêu đề đã nói tên nó rồi */
+    if (o.legend === false) return wrap(H, s);
     const legend = bars.concat(lines).map(x =>
       `<span class="c-lg"><i style="background:${x.color}"></i>${esc2(x.label)}</span>`).join('');
 
@@ -157,6 +166,7 @@ const Chart = (() => {
   function area(o){
     const rows = o.rows || [];
     const H = o.height || 150;
+    chonKhung();
     if (rows.length < 2) return `<div class="chart-empty">Cần ít nhất 2 mốc ghi nhận mới vẽ được đường</div>`;
 
     const padL = 52, padR = 14, padT = 12, padB = 28;
@@ -181,9 +191,10 @@ const Chart = (() => {
       s += `<circle cx="${x(i).toFixed(1)}" cy="${y(r.value).toFixed(1)}" r="3.4" fill="var(--bg2)"
                     stroke="${color}" stroke-width="2"><title>${esc2(r.label)}: ${esc2(fmt(r.value))}</title></circle>`;
     });
-    const step = Math.ceil(rows.length / 8);
+    const step = Math.ceil(rows.length / (W < 600 ? 4 : 8));
     rows.forEach((r,i) => {
-      if (i % step && i !== rows.length-1) return;
+      /* mốc cuối luôn có chữ; mốc ngay sát trước nó thì nhường, kẻo hai chữ đè nhau */
+      if (i !== rows.length-1 && (i % step || rows.length-1-i < step * 0.6)) return;
       s += `<text x="${x(i).toFixed(1)}" y="${H-9}" class="c-ax c-ax-c">${esc2(r.label)}</text>`;
     });
     return wrap(H, s);
@@ -256,8 +267,8 @@ const Chart = (() => {
     </svg>`;
   }
 
-  return {combo, area, hbars, spark, funnelBar, ring};
+  return {combo, area, hbars, spark, funnelBar, ring, hep};
 })();
 window.Chart = Chart;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "c49bdf8c"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "387f8495"]);
