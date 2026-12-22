@@ -110,6 +110,27 @@ function itemsSeq(PDO $pdo): void {
       UPDATE items SET seq = (SELECT IFNULL(MAX(seq), 0) + 1 FROM items) WHERE rowid = NEW.rowid; END');
 }
 
+/* "database is locked" (22/12/2026). Ở chế độ WAL, đang đọc dở mà chuyển sang ghi, đúng
+   lúc máy khác vừa ghi xen vào, thì SQLite từ chối TỨC THÌ, busy_timeout không cứu. Đo
+   thử 8 máy cùng lưu: 102/320 lượt bị báo "Ghi dữ liệu lỗi". Hai cách chữa, đặt ở đây
+   để mọi chỗ dùng db() đều được:
+   - giao dịch xin quyền ghi ngay từ đầu (BEGIN IMMEDIATE), ai đang ghi thì xếp hàng chờ;
+   - lấy một dòng xong là đóng câu đọc. Vì vậy KHÔNG đọc nhiều dòng bằng
+     while (fetch()): dùng fetchAll(). */
+class KhStmt extends PDOStatement {
+  #[\ReturnTypeWillChange]
+  public function fetch(...$a) { $r = parent::fetch(...$a); $this->closeCursor(); return $r; }
+  #[\ReturnTypeWillChange]
+  public function fetchColumn(...$a) { $r = parent::fetchColumn(...$a); $this->closeCursor(); return $r; }
+}
+class KhPdo extends PDO {
+  #[\ReturnTypeWillChange]
+  public function beginTransaction() { $this->exec('BEGIN IMMEDIATE'); return true; }
+  #[\ReturnTypeWillChange]
+  public function commit() { $this->exec('COMMIT'); return true; }
+  #[\ReturnTypeWillChange]
+  public function rollBack() { try { $this->exec('ROLLBACK'); } catch (Throwable $e) { /* SQLite đã tự huỷ rồi */ } return true; }
+}
 function db(): PDO {
   static $pdo = null;
   if ($pdo) return $pdo;
@@ -125,7 +146,8 @@ function db(): PDO {
     @file_put_contents($dir . '/.htaccess', "Require all denied\nOrder allow,deny\nDeny from all\n");
 
   try {
-    $pdo = new PDO('sqlite:' . $DB_FILE, null, null, [
+    $pdo = new KhPdo('sqlite:' . $DB_FILE, null, null, [
+      PDO::ATTR_STATEMENT_CLASS => [KhStmt::class],
       PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
       PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
@@ -133,8 +155,8 @@ function db(): PDO {
     khFail('Không mở được cơ sở dữ liệu. Kiểm tra quyền ghi của thư mục '
          . dirname($DB_FILE) . ' (cần 0700 và thuộc về tài khoản hosting của bạn).', 500);
   }
+  $pdo->exec('PRAGMA busy_timeout = 8000');      // đặt trước lệnh dưới: chính lệnh dưới cũng có lúc phải chờ
   $pdo->exec('PRAGMA journal_mode = WAL');
-  $pdo->exec('PRAGMA busy_timeout = 5000');
   $pdo->exec('CREATE TABLE IF NOT EXISTS items (
       kind TEXT NOT NULL, item_id TEXT NOT NULL, data TEXT NOT NULL,
       updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
@@ -839,7 +861,10 @@ function adIngest(string $histCsv, string $campCsv): array {
   $metaQ = $pdo->prepare('SELECT * FROM ad_meta WHERE shop = ?');
   $nCamp = 0; $nDay = 0; $thangs = [];
 
+  /* Mỗi gian hàng một giao dịch: vài nghìn dòng ghi lẻ là vài nghìn lần chờ đĩa trên
+     máy chủ, còn gộp hết vào một thì máy khác phải đợi lâu mới lưu được. */
   foreach ($dung as $ten => $dates) {
+    $pdo->beginTransaction();
     $sid = $shopId[$ten];
     $metaQ->execute([$ten]);
     $M = [];
@@ -915,14 +940,17 @@ function adIngest(string $histCsv, string $campCsv): array {
         $nDay++;
       }
     }
+    $pdo->commit();
   }
 
   /* Dọn dòng ngày tự động quá 45 ngày — app chỉ dọn lúc có người nạp file
      tay, mà giờ không ai nạp tay nữa thì kho ngày cứ phình mãi. */
   $at = gmdate('Y-m-d\TH:i:s.v\Z');
   $don = $pdo->prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?');
+  $pdo->beginTransaction();
   foreach ($days as $c) if (($c['src'] ?? '') === 'auto' && ($c['date'] ?? '') !== '' && $c['date'] < $giuTu)
     $don->execute([$at, 'addays', (string)$c['id']]);
+  $pdo->commit();
 
   $soNgay = 0;
   foreach ($dung as $ds) $soNgay = max($soNgay, count($ds));
