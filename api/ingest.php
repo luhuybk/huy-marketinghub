@@ -58,6 +58,14 @@ if ($trangThai !== 'ok')
             ? 'Chờ chủ cho phép: Marketing Hub → Cài đặt → Nhận số liệu quảng cáo tự động → Cho phép.'
             : 'Thiết bị này đã bị thu hồi quyền gửi số.'], 403);
 
-$r = adIngest((string)($in['history_csv'] ?? ''), (string)($in['campaigns_csv'] ?? ''));
-ingestTouch($devId, $r);
+/* Hỏng giữa chừng thì nói rõ hỏng gì cho bên gửi, đừng trả một trang 500 trống.
+   Gửi lại là an toàn: mọi dòng đều ghi đè đúng chỗ của nó. */
+@set_time_limit(300);
+try {
+  $r = adIngest((string)($in['history_csv'] ?? ''), (string)($in['campaigns_csv'] ?? ''));
+  ingestTouch($devId, $r);
+} catch (Throwable $e) {
+  error_log('ingest: ' . $e);
+  ingOut(['ok' => false, 'error' => 'Máy chủ lỗi khi ghi số, chưa nhận đủ — gửi lại được. ' . $e->getMessage()], 500);
+}
 ingOut(['ok' => true, 'need_full' => ingestNeedFull($devId)] + $r);

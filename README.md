@@ -223,6 +223,14 @@ lúc đồng bộ và trong file xuất sao lưu vẫn là bản ghi thường. 
 nghìn dòng thì thêm vào `GOI_KINDS`. Dòng đã xoá của hai bộ này thì bỏ hẳn khỏi
 máy (`absorbAll()`, `boRac()` trong `js/sync.js`); máy chủ vẫn giữ dấu xoá.
 
+**Nhiều máy ghi cùng lúc (22/12/2026).** SQLite từ chối tức thì ("database is
+locked") khi một lệnh đang đọc dở rồi chuyển sang ghi đúng lúc máy khác vừa ghi
+xen vào; `busy_timeout` không cứu được. Đo thử 8 máy cùng lưu: 102/320 lượt bị báo
+*Ghi dữ liệu lỗi*. Chữa ở gốc trong `api/lib.php`: `KhPdo` mở giao dịch bằng `BEGIN
+IMMEDIATE`, `KhStmt` lấy xong một dòng là đóng câu đọc. Sau khi sửa: 0 lượt hỏng, kể
+cả lúc đang nạp số quảng cáo. Hệ quả: **không đọc nhiều dòng bằng `while
+(fetch())`**, dùng `fetchAll()`.
+
 **Đồng bộ ở nền không được đụng tới chữ đang gõ.** Vẽ lại vì có dữ liệu mới về thì
 gọi `renderNen()` (`js/app.js`), không gọi `render()`: nó đợi người dùng ngừng gõ
 2,5 giây, rồi vẽ lại và trả nguyên chữ, con trỏ, chỗ cuộn, các khối đang mở. Trước
