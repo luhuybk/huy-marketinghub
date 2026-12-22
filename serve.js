@@ -460,7 +460,9 @@ function api(req, res, body){
           if (!khMayRow(me, r.kind, data)) continue;
           rows.push({kind:r.kind, item_id:r.item_id, data, updated_at:r.updated_at, deleted:!!r.deleted});
         }
-        return send({ok:true, now:iso(), cursor, reset, more: raw.length >= PULL_LIMIT, checked: raw.length, rows,
+        let ban = '';
+        try { ban = (/js\/app\.js\?v=([0-9a-f]{6,40})/.exec(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')) || [])[1] || ''; } catch(e){}
+        return send({ok:true, now:iso(), cursor, reset, more: raw.length >= PULL_LIMIT, checked: raw.length, rows, ban,
                      role:role(), name:me.name || '', perms:khPerms(me), botAlert:botAlertFor(me)});
       }
       const raw = db().prepare(`SELECT kind, item_id, data, updated_at, deleted FROM items

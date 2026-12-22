@@ -187,6 +187,12 @@ Ba lớp chặn cho chuyện đó, thêm sau lần hỏng:
    thì dấu của chính nó chưa được đẩy vào — danh sách mới có 5/6. Vì thế
    `boot()` phải chờ `DOMContentLoaded` rồi mới kiểm.
 
+   *Tab mở sẵn từ hôm trước* (22/12/2026): `checkBuild()` chỉ chạy lúc mở trang,
+   nên ai để tab mở cả tuần vẫn chạy mã cũ dù máy chủ đã lên bản sửa lỗi. Nay mỗi
+   lượt đồng bộ máy chủ trả kèm `ban` (`khBan()` đọc từ `index.html`), lệch với mã
+   đang chạy thì `banMoi()` hiện một thanh nhỏ ở đáy có nút *Tải lại*. Không tự tải
+   lại vì có thể đang gõ dở; bấm ✕ thì một tiếng sau nhắc lại.
+
 2. **Cảnh báo khi chạy thư mục nguồn.** Đang ở tên miền thật mà `index.html`
    không có `?v=` thì app hiện một dải vàng nói thẳng. App vẫn chạy — nhưng
    lần cập nhật sau mới là lúc hỏng, nên phải nói ngay bây giờ.
@@ -1075,6 +1081,18 @@ tự động → bấm Cho phép". Mã thoát 3 (lỗi mạng) → thử lại l
 máy anh Huy; vẫn lỗi thì ghi "Chưa gửi được sang Hub: <lỗi>". Bước này lỗi gì cũng
 không được làm hỏng các bước còn lại; ghi 1 dòng kết quả cuối tin nhắn.
 ```
+
+**Đường vòng khi máy đám mây không vào được Hub.** Từ 14/11 tới 21/12/2026 tác vụ
+vẫn làm trang Radar đủ số mỗi sáng nhưng mạng của nó chặn địa chỉ Hub (403), nên Hub
+đứng số ở 13/11. Trang Radar giữ nguyên bảng số trong biến `DATA`: tải `index.html`
+của trang về máy Mac rồi chạy
+
+```
+python3 -I tools/radar_sang_hub.py <index.html>
+```
+
+Nó dựng lại hai file CSV, tự gửi bù từ ngày cuối của lần trước (máy tắt mấy hôm cũng
+đủ), rồi gọi `push_hub.py`. Đã so 23.764 dòng cũ: khớp từng số. Gửi trùng ngày là an toàn.
 
 Đây là chỗ hiếm hoi máy chủ **có hiểu nghiệp vụ**: phải cộng ngày thành tháng
 ngay trên máy chủ thì báo cáo mới có số lúc chưa ai mở app. Luật nằm ở

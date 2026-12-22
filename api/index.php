@@ -365,6 +365,7 @@ switch ($action) {
       out(['ok' => true, 'rows' => $rows, 'cursor' => $cursor, 'reset' => $reset,
            'more' => count($raw) >= PULL_LIMIT, 'now' => gmdate('c'), 'checked' => count($raw),
            'role' => roleOf(), 'name' => $u['name'] ?? '', 'perms' => khPerms($u),
+           'ban' => khBan(),
            /* 🚨 bot QC hỏng → popup che mọi trang (js botAlertPop) */
            'botAlert' => (function () use ($u) { try { return botAlertFor($u); } catch (Throwable $e) { return null; } })()]);
     }

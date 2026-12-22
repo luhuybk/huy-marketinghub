@@ -131,6 +131,13 @@ class KhPdo extends PDO {
   #[\ReturnTypeWillChange]
   public function rollBack() { try { $this->exec('ROLLBACK'); } catch (Throwable $e) { /* SQLite đã tự huỷ rồi */ } return true; }
 }
+/* Mã bản dựng đang nằm trên máy chủ, đọc ngay từ index.html cạnh api/ (build.js gắn ?v=…).
+   Trả kèm mỗi lượt đồng bộ để tab mở sẵn từ hôm trước biết mình đang chạy bản cũ.
+   Chạy từ thư mục nguồn thì không có ?v= → '' và trình duyệt bỏ qua. */
+function khBan(): string {
+  $h = (string)@file_get_contents(dirname(__DIR__) . '/index.html');
+  return preg_match('~js/app\.js\?v=([0-9a-f]{6,40})~', $h, $m) ? $m[1] : '';
+}
 function db(): PDO {
   static $pdo = null;
   if ($pdo) return $pdo;

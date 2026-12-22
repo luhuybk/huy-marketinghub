@@ -167,6 +167,7 @@ const Sync = (() => {
       Server.notePerms(d);
       /* 🚨 bot QC hỏng → popup che mọi trang (botAlertPop trong app.js). Máy chủ cũ không gửi khoá này thì thôi. */
       if ('botAlert' in d && typeof window.botAlertPop === 'function') window.botAlertPop(d.botAlert);
+      if (typeof window.banMoi === 'function') window.banMoi(d.ban);
       if (Server.takeWhoChanged()) return 'reset';
       /* máy chủ vừa dựng lại / khôi phục từ sao lưu: lượt sau đẩy lại toàn bộ */
       if (d.reset) db.meta.srvHealed = false;
