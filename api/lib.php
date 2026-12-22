@@ -297,6 +297,13 @@ function khMayRow(array $u, string $kind, $data, bool $ghi = false): bool {
   return false;
 }
 
+/* Lần cuối vào Hub. Phiên sống 60 ngày nên chỉ ghi lúc đăng nhập thì ai cũng như
+   cả tháng chưa vào — ghi ở mỗi lượt đồng bộ, thưa nhất 5 phút một lần. */
+function khSeen(?array $u): void {
+  $id = (string)($u['id'] ?? '');
+  if ($id === '' || time() - (strtotime((string)($u['last_seen'] ?? '')) ?: 0) < 300) return;
+  try { db()->prepare('UPDATE users SET last_seen = ? WHERE id = ?')->execute([gmdate('c'), $id]); } catch (Throwable $e) {}
+}
 function khOwnerCount(): int {
   return (int)db()->query("SELECT COUNT(*) c FROM users WHERE role = 'owner' AND disabled = 0")
                   ->fetch()['c'];
@@ -2008,6 +2015,8 @@ function revSau(PDO $p, array $u, int $moi): void {
   $k = 'rev_bao_' . $by;
   if ((int)kvGet($k, 0) > time() - 3600) return;
   kvSet($k, time());
+  /* 🩺 trang Hôm nay của chủ cũng báo (ttDanhSach) — Telegram chưa cài thì đây là nơi duy nhất */
+  kvSet('rev_canh', ['at' => gmdate('Y-m-d\TH:i:s\Z'), 'by' => mb_substr((string)($u['name'] ?? ''), 0, 60, 'UTF-8'), 'n' => $n]);
   try {
     $c = tgConfig();
     if ($c['token'] === '') return;
@@ -2591,7 +2600,9 @@ function botAlertFor(array $u): ?array {
   try { botAlertKiemIm(); } catch (Throwable $e) {}
   $a = kvGet('bot_alert', null);
   return botAlertChin($a) ? ['id' => (string)$a['id'], 'loai' => (string)$a['loai'], 'ly' => (string)($a['ly'] ?? ''),
-                              'tu' => (string)($a['tu'] ?? ''), 'lan' => (int)($a['lan'] ?? 0)] : null;
+                              'tu' => (string)($a['tu'] ?? ''), 'lan' => (int)($a['lan'] ?? 0),
+                              /* '' = tin Telegram đã đi; có chữ = vì sao chưa đi */
+                              'tgErr' => !empty($a['tgErr']) ? (string)$a['tgErr'] : (empty($a['tg']) ? 'chưa gửi được' : '')] : null;
 }
 
 /* Mọi thứ trang Bot giờ cần, một lần hỏi */
@@ -2845,7 +2856,10 @@ function chatBot(array $in): array {
 /* Trang web: việc chưa xong + việc xong trong 3 ngày, kèm lệnh gửi gần nhất của mỗi hội thoại */
 function chatList(): array {
   $pdo = db(); chatTables($pdo);
-  $st = $pdo->prepare("SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ? ORDER BY at DESC LIMIT 300");
+  /* Việc chưa xong lấy trước, rồi mới tới việc vừa xong — gộp chung một giới hạn thì
+     dọn một lượt vài trăm việc là việc đang chờ bị đẩy ra ngoài danh sách. */
+  $st = $pdo->prepare("SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ?
+      ORDER BY CASE trang WHEN 'cho' THEN 0 WHEN 'theo' THEN 1 ELSE 2 END, at DESC LIMIT 700");
   $st->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 3 * 86400)]);
   $lenh = [];
   foreach ($pdo->query('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)')->fetchAll() as $l)
@@ -2857,6 +2871,38 @@ function chatList(): array {
   $bot = kvGet('chat_bot_at', '');
   return ['items' => $ds, 'botAt' => is_string($bot) ? $bot : '',
           'day' => chatDayList($pdo), 'dayVer' => chatDayVer(), 'dayBot' => (int)kvGet('chat_day_bot', -1)];
+}
+/* Dọn mục Cần theo dõi: đóng một lượt mọi việc đã trả lời khách trước mốc `truoc`,
+   hoặc mở lại đúng danh sách `mo` vừa đóng (nút Hoàn tác). Trả về [[conv, người trả
+   lời], …] đã đổi — gửi nguyên danh sách đó lại vào `mo` là về như cũ. */
+function chatDon(array $in, string $by): array {
+  $pdo = db(); chatTables($pdo);
+  $mo = $in['mo'] ?? null;
+  $don = [];
+  if (is_array($mo)) {
+    $st = $pdo->prepare("UPDATE chat_viec SET trang = 'theo', xong_at = NULL, xong_by = ? WHERE conv = ? AND trang = 'xong'");
+    $pdo->beginTransaction();
+    foreach (array_slice($mo, 0, 1000) as $x) {
+      if (!is_array($x)) continue;
+      $st->execute([botTxt($x[1] ?? '', 60) ?: 'Sapo', (string)($x[0] ?? '')]);
+      if ($st->rowCount()) $don[] = $x;
+    }
+    $pdo->commit();
+    return ['don' => $don];
+  }
+  $truoc = (string)($in['truoc'] ?? '');
+  if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/', $truoc)) return ['error' => 'Thiếu mốc giờ.'];
+  $q = $pdo->prepare("SELECT conv, xong_by FROM chat_viec WHERE trang = 'theo' AND at < ? ORDER BY at");
+  $q->execute([substr($truoc, 0, 19) . 'Z']);
+  $ds = $q->fetchAll();
+  $st = $pdo->prepare("UPDATE chat_viec SET trang = 'xong', xong_at = ?, xong_by = ? WHERE conv = ? AND trang = 'theo'");
+  $pdo->beginTransaction();
+  foreach ($ds as $r) {
+    $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), $r['conv']]);
+    if ($st->rowCount()) $don[] = [(string)$r['conv'], (string)$r['xong_by']];
+  }
+  $pdo->commit();
+  return ['don' => $don];
 }
 /* act: 'xong' | 'mo' (mở lại) | 'gui' (nhờ bot gửi `text`) */
 function chatAct(string $conv, string $act, string $text, string $by): array {
@@ -2875,4 +2921,149 @@ function chatAct(string $conv, string $act, string $text, string $by): array {
         ->execute([$conv, $text, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow()]);
   } else return ['error' => 'Thao tác lạ.'];
   return ['ok' => true];
+}
+
+/* ============================================================
+   SỐ QUẢNG CÁO THEO NGÀY, CỘNG CẢ GIAN HÀNG — trang Tổng quan
+
+   Hai nguồn: ad_raw (từng chiến dịch, tác vụ báo cáo mỗi sáng gửi) và bot_hour (cả
+   gian hàng theo giờ, bot QC gửi suốt ngày). Ngày nào có ad_raw thì dùng ad_raw,
+   không thì lấy của bot — nên có cả hôm nay, và tác vụ sáng có nghỉ thì trang vẫn
+   chạy tiếp. Đã so 108 ngày có đủ hai nguồn (22/12/2026): chi, GMV và lượt bấm khớp
+   từng đồng; cột đơn của bot là LƯỢT CHUYỂN ĐỔI, nên ở đây chỉ nói chuyển đổi.
+
+   Trả {shops: [tên], ngay: [[shop, 'YYYY-MM-DD', chi, GMV, chuyển đổi, lượt bấm, 'r'|'b']],
+        gio: {tên shop: giờ cuối bot có số hôm nay}, nay}.
+   ============================================================ */
+function adNgay(int $soNgay = 400): array {
+  $pdo = db(); adTables($pdo); botTables($pdo);
+  $nay = new DateTime('now', new DateTimeZone(KH_TZ));
+  $hom = $nay->format('Y-m-d');
+  $tu = (clone $nay)->modify('-' . $soNgay . ' days')->format('Y-m-d');
+  $o = [];
+  $st = $pdo->prepare('SELECT shop, date, SUM(cost) c, SUM(gmv) g, SUM(conv) v, SUM(clicks) k FROM ad_raw WHERE date >= ? GROUP BY shop, date');
+  $st->execute([$tu]);
+  foreach ($st->fetchAll() as $r) $o[$r['shop']][$r['date']] = [(int)$r['c'], (int)$r['g'], (int)$r['v'], (int)$r['k'], 'r'];
+  $st = $pdo->prepare('SELECT shop, date, SUM(cost) c, SUM(gmv) g, SUM(orders) v, SUM(clicks) k, MAX(CASE WHEN cost > 0 THEN hour ELSE -1 END) h FROM bot_hour WHERE date >= ? GROUP BY shop, date');
+  $st->execute([$tu]);
+  $gio = [];
+  foreach ($st->fetchAll() as $r) {
+    if ($r['date'] === $hom && (int)$r['h'] >= 0) $gio[$r['shop']] = (int)$r['h'];
+    if (!isset($o[$r['shop']][$r['date']])) $o[$r['shop']][$r['date']] = [(int)$r['c'], (int)$r['g'], (int)$r['v'], (int)$r['k'], 'b'];
+  }
+  ksort($o);
+  $shops = array_map('strval', array_keys($o)); $ngay = [];
+  foreach ($shops as $i => $t) { ksort($o[$t]); foreach ($o[$t] as $d => $x) $ngay[] = array_merge([$i, (string)$d], $x); }
+  return ['shops' => $shops, 'ngay' => $ngay, 'gio' => (object)$gio, 'nay' => $hom];
+}
+
+/* ============================================================
+   🩺 TÌNH TRẠNG — những thứ tự chạy, cái nào đang đứng (22/12/2026)
+
+   Hub có bảy tám thứ chạy ngoài tầm mắt: bot QC, số quảng cáo mỗi sáng, quét đối
+   thủ, bot chat, Flash Sale, sao lưu, Telegram. Hỏng thì hỏng trong im lặng: số
+   quảng cáo từng đứng 38 ngày, lịch quét đối thủ trượt ba tuần mà không nơi nào kêu.
+   Trang Hôm nay của chủ bày tất cả ra một chỗ.
+
+   Mỗi mục {id, muc: 'ok' | 'cham' | 'hong', ten, noi, go}: `go` là trang mở ra khi
+   bấm. Chỉ nói điều đọc được từ chính dữ liệu ở đây, không đoán nguyên nhân. Mục
+   chưa từng chạy lần nào thì không liệt kê.
+   ============================================================ */
+function ttTuoi($iso): ?int { $t = is_string($iso) && $iso !== '' ? strtotime($iso) : false; return $t ? max(0, time() - $t) : null; }
+function ttLau(int $g): string {
+  if ($g < 90) return 'vừa xong';
+  if ($g < 5400) return round($g / 60) . ' phút trước';
+  if ($g < 129600) return round($g / 3600) . ' giờ trước';
+  return round($g / 86400) . ' ngày trước';
+}
+function ttNgayVn(string $d): string { return substr($d, 8, 2) . '/' . substr($d, 5, 2); }
+function ttDanhSach(): array {
+  $ds = [];
+  $them = function (string $id, string $muc, string $ten, string $noi, string $go = '') use (&$ds) {
+    $ds[] = ['id' => $id, 'muc' => $muc, 'ten' => $ten, 'noi' => $noi, 'go' => $go];
+  };
+  /* một mục hỏng (bảng lạ, dữ liệu cũ) không được làm mất cả danh sách */
+  $thu = function (callable $f) { try { $f(); } catch (Throwable $e) {} };
+  $tz = new DateTimeZone(KH_TZ);
+  $nay = new DateTime('now', $tz);
+
+  $thu(function () use ($them) {                       // bot QC
+    $s = kvGet('bot_seen', null);
+    $g = ttTuoi(is_array($s) ? ($s['okAt'] ?? '') : '');
+    if ($g === null) return;
+    if (!empty(botCfg()['paused'])) { $them('bot', 'cham', 'Bot QC', 'Bạn đang cho bot dừng, ROAS và ngân sách đứng yên.', 'botgio'); return; }
+    if ($g >= BOT_IM_PHUT * 60) $them('bot', 'hong', 'Bot QC', 'Lần cuối gửi số: ' . ttLau($g) . '. ROAS và ngân sách đang đứng yên.', 'botgio');
+    else $them('bot', 'ok', 'Bot QC', 'gửi số ' . ttLau($g), 'botgio');
+  });
+
+  $thu(function () use ($them, $nay) {                 // số quảng cáo từng chiến dịch
+    $pdo = db(); adTables($pdo);
+    $max = (string)($pdo->query('SELECT MAX(date) FROM ad_raw WHERE cost > 0')->fetchColumn() ?: '');
+    if ($max === '') return;
+    /* tác vụ chạy 8h45 — trước 10 giờ thì số hôm qua chưa về là bình thường */
+    $can = (clone $nay)->modify((int)$nay->format('G') >= 10 ? '-1 day' : '-2 days')->format('Y-m-d');
+    $tre = (int)round((strtotime($can) - strtotime($max)) / 86400);
+    if ($tre <= 0) { $them('soqc', 'ok', 'Số quảng cáo từng chiến dịch', 'có tới hết ' . ttNgayVn($max), 'adtong'); return; }
+    $them('soqc', $tre >= 3 ? 'hong' : 'cham', 'Số quảng cáo từng chiến dịch',
+      'Mới có tới hết ' . ttNgayVn($max) . ', thiếu ' . $tre . ' ngày. Radar, Tổng quan QC và 🔬 Khám chuyên sâu đang xem số cũ.', 'adtong');
+  });
+
+  $thu(function () use ($them, $nay) {                 // quét đối thủ
+    $nh = rvNhac();
+    $kws = rvKwList(false);
+    if (!$kws) return;
+    $cuoi = array_reduce($kws, fn($m, $k) => max($m, (string)$k['last']), '');
+    $han = $nh['tasks'] ? (string)$nh['tasks'][0]['due'] : '';
+    $n = count(array_filter($kws, fn($k) => $k['due']));
+    if ($han === '') { $them('rival', 'ok', 'Quét đối thủ', 'lần gần nhất ' . ttNgayVn($cuoi), 'rival'); return; }
+    $tre = (int)round((strtotime($nay->format('Y-m-d')) - strtotime($han)) / 86400);
+    if ($tre < 2) { $them('rival', 'ok', 'Quét đối thủ', 'tới hạn, đang chờ lượt quét', 'rival'); return; }
+    $them('rival', $tre >= 8 ? 'hong' : 'cham', 'Quét đối thủ',
+      ($n ? $n . ' từ khoá quá hạn' : 'Gian hàng quá hạn quét') . ($cuoi !== '' ? ', lần quét gần nhất ' . ttNgayVn($cuoi) : '') . '.', 'rival');
+  });
+
+  $thu(function () use ($them) {                       // bot chat
+    $g = ttTuoi(kvGet('chat_bot_at', ''));
+    if ($g === null) return;
+    if ($g > 600) $them('chat', 'hong', 'Bot chat', 'Lần cuối báo về: ' . ttLau($g) . '. Nút 📤 Gửi cho khách chưa chạy được.', 'chat');
+    else $them('chat', 'ok', 'Bot chat', 'báo về ' . ttLau($g), 'chat');
+  });
+
+  $thu(function () use ($them) {                       // Flash Sale
+    $all = kvGet('fs_ds', []) ?: [];
+    $moi = null;
+    foreach ($all as $x) { $g = ttTuoi($x['at'] ?? ''); if ($g !== null && ($moi === null || $g < $moi)) $moi = $g; }
+    if ($moi === null) return;
+    if ($moi > 6 * 3600) $them('fsale', $moi > 86400 ? 'hong' : 'cham', 'Flash Sale tự động', 'Lần cuối đọc danh sách trên Shopee: ' . ttLau($moi) . '.', 'fsale');
+    else $them('fsale', 'ok', 'Flash Sale tự động', 'cập nhật ' . ttLau($moi), 'fsale');
+  });
+
+  $thu(function () use ($them) {                       // sao lưu ra ngoài máy chủ (api/xuat.php ghi mốc)
+    $g = ttTuoi(kvGet('xuat_at', ''));
+    if ($g === null) return;
+    if ($g > 40 * 3600) $them('saoluu', $g > 4 * 86400 ? 'hong' : 'cham', 'Sao lưu dữ liệu Hub', 'Bản gần nhất: ' . ttLau($g) . '. Mở máy Mac lên cho nó chạy.', '');
+    else $them('saoluu', 'ok', 'Sao lưu dữ liệu Hub', ttLau($g), '');
+  });
+
+  $thu(function () use ($them) {                       // Telegram
+    $c = tgConfig();
+    if ($c['token'] === '') { $them('tg', 'cham', 'Nhắc qua Telegram', 'Chưa cài bot, nên mọi lời nhắc và báo động chỉ hiện trong Hub.', 'settings'); return; }
+    $co = false;
+    foreach (TG_FEEDS as $f) if ($c['feeds'][$f]['on'] && tgTarget($c, $f)[0] !== '') $co = true;
+    if (!$c['enabled'] || !$co) { $them('tg', 'cham', 'Nhắc qua Telegram', $c['enabled'] ? 'Chưa luồng nào có chat id.' : 'Đang tắt.', 'settings'); return; }
+    $g = ttTuoi(kvGet('cron_at', ''));
+    if ($g === null || $g > 2 * 3600) { $them('tg', 'hong', 'Nhắc qua Telegram', 'Lịch chạy trên máy chủ ' . ($g === null ? 'chưa chạy lần nào' : 'đứng từ ' . ttLau($g)) . ' — kiểm tra Cron Jobs của hosting.', 'settings'); return; }
+    foreach (kvGet('tg_last', []) ?: [] as $f => $x)
+      if (!empty($x['error'])) { $them('tg', 'hong', 'Nhắc qua Telegram', (TG_FEED_LABEL[$f] ?? $f) . ': ' . mb_substr((string)$x['error'], 0, 160, 'UTF-8'), 'settings'); return; }
+    $them('tg', 'ok', 'Nhắc qua Telegram', 'đang chạy', 'settings');
+  });
+
+  $thu(function () use ($them) {                       // nhân viên sửa hàng loạt
+    $x = kvGet('rev_canh', null);
+    $g = ttTuoi(is_array($x) ? ($x['at'] ?? '') : '');
+    if ($g === null || $g > 3 * 86400) return;
+    $them('rev:' . substr((string)$x['at'], 0, 16), 'cham', (string)$x['by'] . ' sửa ' . (int)$x['n'] . ' mục trong 30 phút',
+      ttLau($g) . '. Không phải bạn giao thì mở 🛡 Thay đổi của nhân viên để hoàn tác.', 'settings');
+  });
+  return $ds;
 }

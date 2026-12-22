@@ -199,7 +199,9 @@ const Server = (() => {
 
   /* after = số thứ tự máy chủ cấp (xem itemsSeq trong api/lib.php). Không
      truyền after là đường cũ theo mốc giờ, chỉ dùng khi máy chủ còn bản cũ. */
-  const pull  = (since, after) => call('pull', after == null ? {since: since || ''} : {since: since || '', after});
+  /* boXoa: những bộ mà máy này đang trống — khỏi gửi các dòng đã xoá của chúng */
+  const pull  = (since, after, boXoa) => call('pull', after == null ? {since: since || ''}
+    : Object.assign({since: since || '', after}, boXoa && boXoa.length ? {bo_xoa: boXoa} : {}));
   const push  = rows  => call('push', {rows});
   const stats = ()    => call('stats');
 
@@ -260,6 +262,11 @@ const Server = (() => {
   const chatList = ()                => call('chat_list');
   const chatAct  = (conv, act, text) => call('chat_act', {conv, act, text: text || ''});
   const chatDay  = d                 => call('chat_day', d);
+  const chatDon  = d                 => call('chat_don', d);      // {truoc} dọn việc cũ · {mo:[…]} hoàn tác
+  /* 🩺 những thứ tự chạy, cái nào đang đứng (trang Hôm nay của chủ) */
+  const tinhTrang = ()               => call('tinh_trang');
+  /* số quảng cáo cộng theo gian hàng + ngày (trang Tổng quan, Tổng quan QC) */
+  const adNgay   = ()                => call('ad_ngay');
   /* ảnh của bảng xây dựng sản phẩm */
   const bimgUp  = (build, data) => call('bimg_up', {build, data});
   const bimgDel = id            => call('bimg_del', {id});
@@ -277,7 +284,7 @@ const Server = (() => {
 
   return {probe, login, logout, logoutAll, pull, push, pushBeacon, stats,
           tgGet, tgSave, tgTest, tgReport, tgHook, remind, ingestList, ingestSet,
-          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, revList, revGet, revUndo, chatList, chatAct, chatDay, adTgUp, rvNhac, adTgMute, botView, fsView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
+          rivalState, rivalScans, rivalKwSave, rivalKwDel, rivalScanDel, rivalMine, rivalShops, rivalLatest, rivalDesc, rivalShopDel, rivalShopSave, bimgUp, bimgDel, imgUrl, revList, revGet, revUndo, chatList, chatAct, chatDay, chatDon, tinhTrang, adNgay, adTgUp, rvNhac, adTgMute, botView, fsView, botKham, botPause, botSan, botSetup, botPick, botDn, adRadar, adMoc,
           users, userNames, userSave, userDel, takeWhoChanged, notePerms,
           available, authed, state, role, isOwner, name, perms, may, call};
 })();

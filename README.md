@@ -213,6 +213,21 @@ Trình duyệt giữ một bản chép trong localStorage để app mở đượ
 mạng chập chờn, nhưng **máy chủ mới là bản chính**. Mở trên máy khác, đăng
 nhập là kéo đủ về.
 
+**Trần 5,24 triệu ký tự (22/12/2026).** Chrome chỉ cho mỗi trang web chừng đó
+trong localStorage (Safari còn ít hơn; trình duyệt nhúng trong app khác thì rộng
+hơn nên thử ở đó KHÔNG thấy lỗi). Số quảng cáo theo ngày làm kho phình tới 5,87
+triệu: `persist()` hỏng mỗi lần lưu, bản sửa chưa kịp đẩy mà đóng tab là mất. Giờ
+hai bộ trong `GOI_KINDS` (`addays`, `adcamps`) được gói theo cột lúc cất
+(`goiLai()` / `moGoi()` trong `js/state.js`), cả kho còn ~1,4 triệu. Trong bộ nhớ,
+lúc đồng bộ và trong file xuất sao lưu vẫn là bản ghi thường. Thêm bộ nào nhiều
+nghìn dòng thì thêm vào `GOI_KINDS`. Dòng đã xoá của hai bộ này thì bỏ hẳn khỏi
+máy (`absorbAll()`, `boRac()` trong `js/sync.js`); máy chủ vẫn giữ dấu xoá.
+
+**Đồng bộ ở nền không được đụng tới chữ đang gõ.** Vẽ lại vì có dữ liệu mới về thì
+gọi `renderNen()` (`js/app.js`), không gọi `render()`: nó đợi người dùng ngừng gõ
+2,5 giây, rồi vẽ lại và trả nguyên chữ, con trỏ, chỗ cuộn, các khối đang mở. Trước
+22/12/2026 mỗi lượt có người khác sửa là câu đang gõ dở ở Xây dựng SP biến mất.
+
 ---
 
 ## Cập nhật code mà không mất dữ liệu
@@ -425,6 +440,44 @@ và `dueField` của việc đó (xem `applyTaskSet()` trong `js/state.js`).
 
 **Dời hạn tính từ hôm nay, không phải từ hạn cũ.** Việc trễ 5 ngày mà cộng
 vào hạn cũ thì vẫn còn trễ — bấm xong chẳng thấy gì đổi.
+
+**📥 Nạp số liệu tuần gộp thành một việc** (`todayTasks()`, id `nap_nhom`): một
+nút nạp, một nút hoãn cả nhóm 7 ngày, và *🔕 Thôi nhắc…* cho từng sản phẩm
+(`spThoiNhac` = ngày cuối tuần đã nạp lúc bấm; nạp tuần mới hơn thì tự nhắc lại).
+Telegram vẫn nhận ba dòng từng sản phẩm như cũ.
+
+### 🩺 Tình trạng (đầu trang Hôm nay, chỉ chủ thấy — 22/12/2026)
+
+Bày những thứ tự chạy mà hỏng thì hỏng trong im lặng: bot QC, số quảng cáo từng
+chiến dịch, quét đối thủ, bot chat, Flash Sale, sao lưu, Telegram, nhân viên sửa
+hàng loạt. Máy chủ tính (`ttDanhSach()` trong `api/lib.php`, action `tinh_trang`),
+chỉ nói điều đọc được từ dữ liệu, không đoán nguyên nhân; thứ chưa từng chạy thì
+không liệt kê. Ngưỡng nằm ngay trong từng khối. Nút *Ẩn* nhớ theo máy
+(localStorage `kolhub.ttAn`), hiện lại khi mục đó đổi mức hoặc sau 30 ngày.
+
+Mốc giờ dùng ở đây: kv `cron_at` (cron.php chạy), `xuat_at` (xuat.php vừa được tải),
+`rev_canh` (nhân viên sửa hàng loạt), cùng `bot_seen`, `chat_bot_at`, `fs_ds` có sẵn.
+
+### ◈ Tổng quan lấy số từ máy chủ (22/12/2026)
+
+Trước đó trang cộng số nhập tay nên tháng nào không ai nhập là toàn số 0. Giờ hỏi
+`ad_ngay` (`adNgay()`): mỗi gian hàng mỗi ngày một dòng, ngày nào có `ad_raw` thì
+lấy `ad_raw`, không thì cộng `bot_hour` — nên có cả hôm nay. Hai nguồn đã so 108
+ngày trùng nhau: chi, GMV, lượt bấm khớp từng đồng. Cột đơn của bot là **lượt
+chuyển đổi**, nên trang ghi đúng chữ đó. Tháng đang chạy tính tới hết hôm qua và so
+với đúng chừng ấy ngày đầu tháng trước. Tổng quan QC mà số chiến dịch đứng thì cũng
+bày bảng "Số mới nhất" từ nguồn này (`atMoiNhat()`).
+
+Mục **Cần xử lý** (`alerts()`): cùng một chuyện thì một dòng (năm gian hàng cùng
+thiếu số = một dòng), và không kết luận từ số tuần cũ hơn 21 ngày (`SP_CU_NGAY`).
+
+### Thanh bên và 🔍 Tìm
+
+Trang chia nhóm (`NAV_NHOM`), bấm tên nhóm để gập; dưới 9 trang (`MENU_PHANG`) thì
+để phẳng. *✎* mở hộp ghim / ẩn trang, nhớ theo máy (localStorage `kolhub.menu`).
+Trang ẩn vẫn tìm ra bằng 🔍 Tìm (Ctrl/⌘ + K): ô này tìm cả tên trang (thêm chữ hay
+gõ vào `tk` của `NAV`), sản phẩm (nhảy thẳng Quảng cáo / Sức khoẻ / Giá vốn), bảng
+Xây dựng SP; mũi tên chọn, Enter mở.
 
 ### ⚑ Cần bạn duyệt (chỉ chủ thấy)
 
@@ -1269,7 +1322,8 @@ có, `push` chép bản cũ vào bảng `items_rev` trước khi ghi (xem `revSa
   giữ bản trước lần sửa đầu.
 - **Thời gian giữ.** Bản cũ giữ 90 ngày rồi tự dọn.
 - **Báo sửa hàng loạt.** Một người đè lên từ 40 mục trở lên trong 30 phút thì
-  Telegram (luồng Sản phẩm) báo chủ. Mỗi người tối đa một tin mỗi giờ.
+  trang Hôm nay của chủ báo (🩺), kèm tin Telegram (luồng Sản phẩm) nếu đã cài
+  bot. Mỗi người tối đa một lần mỗi giờ.
 - **Chỗ hoàn tác.** Vào **Cài đặt → 🛡 Thay đổi của nhân viên**, các thay đổi
   được nhóm theo người và ngày. Có nút **So sánh** (từng trường: bản cũ và bản
   đang có), **↩ Hoàn tác** từng mục, và **↩ Hoàn tác cả ngày**.
@@ -3285,3 +3339,5 @@ Bot chat CSKH (`sapo-chatbot/`, chạy trên VPS cùng bot QC) đọc hộp chat
 - **📤 Gửi cho khách** chỉ ghi một lệnh vào `chat_lenh`; bot hỏi Hub ~20 giây/lần, kiểm lại hội thoại (đã có người trả lời trong Sapo thì không gửi) rồi gửi. Lệnh quá 30 phút tự huỷ. Hub không tự gửi gì cho khách.
 - Shop trả lời trong Sapo → bot báo `tl`, việc tự chuyển sang Cần theo dõi / Đã xong. Khách nhắn thêm → việc mở lại.
 - Dữ liệu ở bảng `chat_viec` / `chat_lenh` (có tin khách) — không đồng bộ qua `items`. Luật ở `chatBot()`/`chatList()`/`chatAct()` trong `api/lib.php`, bản Node trong `serve.js`.
+
+**📌 Cần theo dõi** xếp mới nhất lên đầu, có ô tìm và lọc theo loại / gian hàng, mỗi lượt 40 thẻ. Nút *🧹 Dọn việc cũ…* đóng một lượt mọi việc cũ hơn 1 / 3 / 7 ngày (action `chat_don`, `chatDon()`): máy chủ trả về đúng danh sách vừa đóng, nút *↩ Hoàn tác* gửi lại danh sách đó là về như cũ, kể cả tên người đã trả lời.

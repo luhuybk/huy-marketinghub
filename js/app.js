@@ -7,35 +7,44 @@
    ============================================================ */
 "use strict";
 
-/* `perm` là quyền cần có để thấy mục này. Không khai perm = ai cũng thấy. */
+/* `perm` là quyền cần có để thấy mục này. Không khai perm = ai cũng thấy.
+   `g` là nhóm trên thanh bên (NAV_NHOM). `tk` là những chữ khác người ta hay gõ khi
+   tìm trang đó bằng 🔍 Tìm. */
+const NAV_NHOM = [
+  {id:'ngay', label:'Hằng ngày'},
+  {id:'qc',   label:'Quảng cáo Shopee'},
+  {id:'sp',   label:'Sản phẩm & giá'},
+  {id:'koc',  label:'KOC & bài đăng'},
+  {id:'ql',   label:'Quản lý'}
+];
 const NAV = [
-  {id:'today',    icon:'✓', label:'Hôm nay'},
-  {id:'launch',   icon:'🚀',label:'Hàng mới về',  perm:'launch'},
-  {id:'dash',     icon:'◈', label:'Tổng quan',    perm:'dash'},
-  {id:'pipeline', icon:'▤', label:'Booking',      perm:'pipeline'},
-  {id:'kols',     icon:'☺', label:'KOL / KOC',    perm:'kols'},
-  {id:'clips',    icon:'▶', label:'Clip',         perm:'clips'},
-  {id:'postfb',   icon:'📘',label:'Bài Facebook', perm:'postfb'},
-  {id:'posttt',   icon:'🎬',label:'Bài TikTok',   perm:'posttt'},
-  {id:'ads',      icon:'◎', label:'Shopee Ads',   perm:'ads'},
-  {id:'adreport', icon:'📊',label:'Báo cáo Ads',  perm:'adreport'},
-  {id:'adtong',   icon:'📈',label:'Tổng quan QC', perm:'adtong'},
-  {id:'botgio',   icon:'🤖',label:'Bot ROAS giờ', perm:'botgio'},
-  {id:'fsale',    icon:'⚡',label:'Flash Sale',   perm:'botgio'},
-  {id:'chat',     icon:'💬',label:'Tin khách',    perm:'chat'},
-  {id:'keywords', icon:'🔎',label:'Đánh từ khoá',  perm:'keywords'},
-  {id:'rival',    icon:'🎯',label:'Theo dõi đối thủ', perm:'rival'},
-  {id:'cost',     icon:'🧮',label:'Tính chi phí',  perm:'cost'},
+  {id:'today',    g:'ngay', icon:'✓', label:'Hôm nay', tk:'việc tới hạn nhắc'},
+  {id:'dash',     g:'ngay', icon:'◈', label:'Tổng quan',    perm:'dash', tk:'kết quả tháng doanh thu'},
+  {id:'chat',     g:'ngay', icon:'💬',label:'Tin khách',    perm:'chat', tk:'sapo tin nhắn cskh trả lời khách'},
+  {id:'launch',   g:'ngay', icon:'🚀',label:'Hàng mới về',  perm:'launch', tk:'đợt hàng nhập'},
+  {id:'adtong',   g:'qc', icon:'📈',label:'Tổng quan QC', perm:'adtong', tk:'quảng cáo roas doanh thu biểu đồ'},
+  {id:'botgio',   g:'qc', icon:'🤖',label:'Bot ROAS giờ', perm:'botgio', tk:'quảng cáo ngân sách khám chuyên sâu'},
+  {id:'fsale',    g:'qc', icon:'⚡',label:'Flash Sale',   perm:'botgio', tk:'giảm giá chớp nhoáng khung giờ'},
+  {id:'adreport', g:'qc', icon:'📊',label:'Báo cáo Ads',  perm:'adreport', tk:'radar chiến dịch quảng cáo'},
+  {id:'ads',      g:'qc', icon:'◎', label:'Shopee Ads',   perm:'ads', tk:'quảng cáo thử nghiệm'},
+  {id:'keywords', g:'qc', icon:'🔎',label:'Đánh từ khoá',  perm:'keywords', tk:'top thứ hạng'},
+  {id:'rival',    g:'qc', icon:'🎯',label:'Theo dõi đối thủ', perm:'rival', tk:'metric quét từ khoá gian hàng lịch quét'},
+  {id:'build',    g:'sp', icon:'🛠',label:'Xây dựng SP',  perm:'build', tk:'bảng ảnh việc sản phẩm'},
+  {id:'newprod',  g:'sp', icon:'💡',label:'Sản phẩm mới', perm:'newprod', tk:'ý tưởng mẫu'},
+  {id:'improve',  g:'sp', icon:'🔻',label:'Cải thiện SP', perm:'improve', tk:'sức khoẻ số liệu tuần'},
+  {id:'cost',     g:'sp', icon:'🧮',label:'Tính chi phí',  perm:'cost', tk:'giá vốn lãi lỗ hoà vốn phí sàn'},
   /* Chủ / người có quyền Tính chi phí: sửa giá (có giá vốn). Nhân viên có quyền
      Xem giá sỉ: chỉ xem, không có giá vốn — xem viewGiaSi() */
-  {id:'giasi',    icon:'🏷',label:'Giá sỉ',        perm:['cost','giasi']},
-  {id:'improve',  icon:'🔻',label:'Cải thiện SP', perm:'improve'},
-  {id:'newprod',  icon:'💡',label:'Sản phẩm mới', perm:'newprod'},
-  {id:'build',    icon:'🛠',label:'Xây dựng SP',  perm:'build'},
-  {id:'compare',  icon:'⇄', label:'So sánh kênh', perm:'compare'},
-  {id:'resources',icon:'▤', label:'Tài nguyên',   perm:'resources'},
-  {id:'review',   icon:'⚑', label:'Cần bạn duyệt', ownerOnly:true},
-  {id:'settings', icon:'⚙', label:'Cài đặt', ownerOnly:true}
+  {id:'giasi',    g:'sp', icon:'🏷',label:'Giá sỉ',        perm:['cost','giasi'], tk:'bảng giá bán buôn'},
+  {id:'pipeline', g:'koc', icon:'▤', label:'Booking',      perm:'pipeline', tk:'koc deal'},
+  {id:'kols',     g:'koc', icon:'☺', label:'KOL / KOC',    perm:'kols', tk:'hồ sơ'},
+  {id:'clips',    g:'koc', icon:'▶', label:'Clip',         perm:'clips', tk:'video'},
+  {id:'postfb',   g:'koc', icon:'📘',label:'Bài Facebook', perm:'postfb', tk:'fb reup đăng bài'},
+  {id:'posttt',   g:'koc', icon:'🎬',label:'Bài TikTok',   perm:'posttt', tk:'tt reup đăng bài'},
+  {id:'compare',  g:'koc', icon:'⇄', label:'So sánh kênh', perm:'compare'},
+  {id:'resources',g:'ql', icon:'▤', label:'Tài nguyên',   perm:'resources', tk:'link file mẫu tin'},
+  {id:'review',   g:'ql', icon:'⚑', label:'Cần bạn duyệt', ownerOnly:true, tk:'nhân viên nhập'},
+  {id:'settings', g:'ql', icon:'⚙', label:'Cài đặt', ownerOnly:true, tk:'người dùng mật khẩu quyền telegram sao lưu gian hàng phí thay đổi của nhân viên'}
 ];
 const TITLES = {today:'Hôm nay', dash:'Tổng quan', pipeline:'Booking', kols:'KOL / KOC',
                 clips:'Clip', postfb:'Bài Facebook', posttt:'Bài TikTok',
@@ -103,6 +112,47 @@ function go(page, id){
 }
 window.addEventListener('hashchange', () => { route = parseHash(); render(); window.scrollTo(0,0); });
 
+/* ---------------- vẽ lại vì DỮ LIỆU MỚI VỀ, không phải vì vừa bấm gì ----------------
+   Đồng bộ 45 giây một lần: người khác vừa sửa gì đó là trang đang mở được vẽ lại, mà
+   vẽ lại là thay cả #view. Đang gõ dở một ghi chú thì chữ mất, con trỏ mất, danh sách
+   đang cuộn nhảy về đầu, mục đang mở khép lại. Nên những lần vẽ kiểu này đi qua đây:
+     · đang gõ, hoặc ô đang sửa là loại chỉ lưu lúc rời ô (phí sàn, trọng số…) → đợi;
+     · còn lại thì vẽ rồi trả chữ, con trỏ, chỗ cuộn và mục đang mở về như cũ. */
+let goLuc = 0, nenHen = 0;
+document.addEventListener('input', () => { goLuc = Date.now(); }, true);
+document.addEventListener('compositionupdate', () => { goLuc = Date.now(); }, true);
+/* Xoay ngang điện thoại / kéo cửa sổ qua mốc 600px: hình vẽ theo khung khác, phải vẽ lại */
+if (typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').addEventListener)
+  matchMedia('(max-width: 600px)').addEventListener('change', () => { if (document.querySelector('#view svg.chart')) renderNen(); });
+const laOGo = el => !!(el && el.matches && el.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number], input[type=url], input[type=tel], input[type=date], input[type=month], input[type=time]'));
+/* Cách tìm lại đúng ô đó sau khi vẽ. '' = ô chỉ lưu lúc rời ô, không trả chữ lại được */
+const khoaO = el => el.id ? '#' + CSS.escape(el.id)
+  : ['inp', 'cx', 'cxd'].filter(k => el.dataset[k]).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`)[0] || '';
+const duongToi = (el, goc) => { const d = []; for (let x = el; x && x !== goc; x = x.parentElement) d.unshift([...x.parentElement.children].indexOf(x)); return d; };
+const theoDuong = (d, goc) => d.reduce((x, i) => x && x.children[i], goc);
+function renderNen(){
+  clearTimeout(nenHen);
+  const view = $('#view'), a = document.activeElement;
+  if (!view) return;
+  const dang = view.contains(a) && laOGo(a);
+  if (dang && (Date.now() - goLuc < 2500 || (!khoaO(a) && a.value !== a.defaultValue))){ nenHen = setTimeout(renderNen, 1500); return; }
+  const o = [...view.querySelectorAll('textarea, input')].filter(el => laOGo(el) && khoaO(el) && (el === a || el.value !== el.defaultValue))
+    .map(el => { let s = null, e = null; try { s = el.selectionStart; e = el.selectionEnd; } catch(x){} return {k:khoaO(el), v:el.value, doi:el.value !== el.defaultValue, ngam:el === a, s, e, t:el.scrollTop}; });
+  const cuon = [...view.querySelectorAll('*')].filter(el => el.scrollTop > 0 || el.scrollLeft > 0).map(el => ({d:duongToi(el, view), c:el.className, t:el.scrollTop, l:el.scrollLeft}));
+  const mo = [...view.querySelectorAll('details')].map(el => ({d:duongToi(el, view), t:(el.querySelector('summary') || {}).textContent, mo:el.open}));
+  const trang = location.hash;
+  render();
+  if (location.hash !== trang) return;
+  mo.forEach(x => { const el = theoDuong(x.d, view); if (el && el.tagName === 'DETAILS' && (el.querySelector('summary') || {}).textContent === x.t) el.open = x.mo; });
+  cuon.forEach(x => { const el = theoDuong(x.d, view); if (el && el.className === x.c){ el.scrollTop = x.t; el.scrollLeft = x.l; } });
+  o.forEach(x => {
+    const el = view.querySelector(x.k); if (!el) return;
+    if (x.doi && el.value !== x.v) el.value = x.v;
+    if (x.ngam){ el.focus({preventScroll:true}); try { if (x.s != null) el.setSelectionRange(x.s, x.e); } catch(e){} el.scrollTop = x.t; }
+  });
+}
+window.renderNen = renderNen;
+
 /* ---------------- vẽ ---------------- */
 function render(){
   route = parseHash();
@@ -118,8 +168,8 @@ function render(){
   let html = '';
   try {
     switch (route.page){
-      case 'today':    html = viewToday(); break;
-      case 'dash':     html = viewDash(); break;
+      case 'today':    ensureTt(); html = viewToday(); break;
+      case 'dash':     ensureAdn(); html = viewDash(); break;
       case 'pipeline': html = viewPipeline(); break;
       case 'kols':     html = viewKols(); break;
       case 'kol':      html = viewKol(route.id); break;
@@ -138,7 +188,7 @@ function render(){
       case 'review':   html = viewReview(); break;
       case 'adreport': ensureBot(); html = viewAdReport(); break;
       case 'botgio':   ensureBot(); html = viewBotPage(); break;
-      case 'adtong':   ensureAdTong(); html = viewAdTong(); break;
+      case 'adtong':   ensureAdTong(); ensureAdn(); html = viewAdTong(); break;
       case 'fsale':    ensureFs(); html = viewFsale(); break;
       case 'adcamp':   html = viewAdcamp(route.id); break;
       case 'keywords': html = viewKeywords(); break;
@@ -249,6 +299,22 @@ function shellError(cho, e){
   document.body.appendChild(el);
 }
 
+/* ---- thanh bên: nhóm nào gập, trang nào ghim, trang nào ẩn — nhớ trên từng máy ---- */
+const MENU_KEY = 'kolhub.menu';
+let menuCfg = null, sideHtml = '', sideTrang = '';
+function menuDoc(){
+  if (!menuCfg){
+    let o = {}; try { o = JSON.parse(localStorage.getItem(MENU_KEY) || '{}') || {}; } catch(e){}
+    const m = k => (Array.isArray(o[k]) ? o[k] : []).filter(x => typeof x === 'string');
+    menuCfg = {dong:m('dong'), ghim:m('ghim'), an:m('an')};
+  }
+  return menuCfg;
+}
+const menuGhi = () => { try { localStorage.setItem(MENU_KEY, JSON.stringify(menuDoc())); } catch(e){} };
+const menuDoi = (k, id) => { const c = menuDoc(); c[k] = c[k].includes(id) ? c[k].filter(x => x !== id) : c[k].concat(id); menuGhi(); };
+const navDuoc = () => NAV.filter(n => (!n.ownerOnly || isOwner()) && mayPage(n.id));
+const MENU_PHANG = 9;                 // ít trang hơn chừng này thì chia nhóm chỉ thêm rối
+
 function renderSide(){
   const badge = {
     pipeline: bookings().filter(b => LIVE_STAGES.includes(b.stage) && b.stage !== 'done').length,
@@ -272,7 +338,30 @@ function renderSide(){
   const st = Sync.status();
   const dot = st.state === 'syncing' ? 'sync' : st.state === 'error' ? 'bad' : st.state === 'idle' ? 'ok' : '';
 
-  $('#side').innerHTML = `
+  const cf = menuDoc(), duoc = navDuoc();
+  const hien = n => !cf.an.includes(n.id) || n.id === active;      // trang ẩn mà đang đứng ở đó thì vẫn hiện
+  const nut = n => `<button class="navi ${active === n.id ? 'on' : ''}" data-act="nav" data-id="${n.id}">
+        <span class="i">${n.icon}</span>${esc(n.label)}
+        ${badge[n.id] ? `<span class="b ${hot[n.id] ? 'hot' : ''}">${badge[n.id]}</span>` : ''}
+      </button>`;
+  let ds = '';
+  if (duoc.length < MENU_PHANG) ds = duoc.filter(hien).map(nut).join('');
+  else {
+    const ghim = cf.ghim.map(id => duoc.find(n => n.id === id)).filter(Boolean);
+    if (ghim.length) ds += `<div class="navg">⭐ Hay dùng</div>` + ghim.map(nut).join('');
+    NAV_NHOM.forEach(g => {
+      const trong = duoc.filter(n => n.g === g.id && hien(n) && !ghim.includes(n));
+      if (!trong.length) return;
+      const dong = cf.dong.includes(g.id);
+      /* gập lại thì con số đỏ bên trong vẫn phải thấy được ở đầu nhóm */
+      const tong = dong ? trong.filter(n => hot[n.id] && n.id !== active).reduce((s, n) => s + (badge[n.id] || 0), 0) : 0;
+      ds += `<button class="navg" data-act="navg" data-id="${g.id}" aria-expanded="${!dong}">${esc(g.label)}
+        ${tong ? `<span class="b hot">${tong}</span>` : ''}<i>${dong ? '▸' : '▾'}</i></button>` +
+        trong.filter(n => !dong || n.id === active).map(nut).join('');
+    });
+  }
+
+  const html = `
     <div class="side-hd">
       <div class="logo">MH</div>
       <div class="grow"><div class="nm">Marketing Hub</div>
@@ -280,17 +369,69 @@ function renderSide(){
           st.state === 'idle' ? 'đã đồng bộ' : st.state === 'syncing' ? 'đang đồng bộ' :
           st.state === 'error' ? 'lỗi đồng bộ' : 'chỉ lưu trên máy'}</div></div>
     </div>
-    <div class="side-scroll">
-      ${NAV.filter(n => (!n.ownerOnly || isOwner()) && mayPage(n.id))
-           .map(n => `<button class="navi ${active === n.id ? 'on' : ''}" data-act="nav" data-id="${n.id}">
-        <span class="i">${n.icon}</span>${esc(n.label)}
-        ${badge[n.id] ? `<span class="b ${hot[n.id] ? 'hot' : ''}">${badge[n.id]}</span>` : ''}
-      </button>`).join('')}
-    </div>
+    <div class="side-scroll">${ds}</div>
     <div class="side-ft">
-      <button data-act="search">🔍 Tìm</button>
-      <button data-act="theme">${db.settings.theme === 'light' ? '☀︎' : '☾'}</button>
+      <button data-act="search" title="Tìm trang, sản phẩm, từ khoá… (Ctrl+K hoặc ⌘K)">🔍 Tìm</button>
+      ${duoc.length < MENU_PHANG ? '' : '<button class="vuong" data-act="menusua" title="Sắp lại menu: ghim trang hay dùng, ẩn trang không dùng">✎</button>'}
+      <button class="vuong" data-act="theme" title="Nền sáng / tối">${db.settings.theme === 'light' ? '☀︎' : '☾'}</button>
     </div>`;
+  /* Mỗi lần đồng bộ đổi trạng thái là hàm này chạy — giống hệt lần trước thì đừng đụng,
+     có khác thì giữ nguyên chỗ đang cuộn. */
+  const el = $('#side'), cu = el.querySelector('.side-scroll'), top = cu ? cu.scrollTop : 0;
+  if (html !== sideHtml || !cu){ sideHtml = html; el.innerHTML = html; }
+  const cuon = el.querySelector('.side-scroll');
+  if (cuon !== cu) cuon.scrollTop = top;
+  /* vừa sang trang khác: mục đang mở phải nằm trong tầm nhìn */
+  if (active !== sideTrang){
+    sideTrang = active;
+    if (!window.Server || Server.authed()) ganGhi(active);
+    const on = cuon.querySelector('.navi.on');
+    if (on){
+      const y = on.offsetTop - cuon.offsetTop;
+      if (y < cuon.scrollTop || y + on.offsetHeight > cuon.scrollTop + cuon.clientHeight)
+        cuon.scrollTop = Math.max(0, y - cuon.clientHeight / 2);
+    }
+  }
+}
+/* 🔕 Thôi nhắc nạp số liệu tuần: chọn sản phẩm nào không theo số tuần nữa */
+function napThoiModal(){
+  const ds = spDueImport().filter(x => x.due <= today()); if (!ds.length) return;
+  const el = openModal('Thôi nhắc nạp số liệu tuần', `<div class="explain">Bỏ tích sản phẩm nào vẫn muốn được nhắc. Sau này nạp thêm số liệu cho sản phẩm nào thì sản phẩm đó tự được nhắc lại.</div>
+    <div class="nap-ds">${ds.map(x => `<label class="chk"><input type="checkbox" data-np="${x.product.id}" checked> <span class="grow">${esc(x.product.name)}</span> <span class="dim">nạp lần cuối ${x.since} ngày trước</span></label>`).join('')}</div>`,
+    `<div class="btns end"><div class="grow"></div><button class="btn sm" data-act="closem">Huỷ</button><button class="btn pri" data-k="ok">🔕 Thôi nhắc</button></div>`);
+  el.querySelector('[data-k="ok"]').addEventListener('click', () => {
+    const chon = [...el.querySelectorAll('[data-np]:checked')].map(i => ds.find(x => x.product.id === i.dataset.np)).filter(Boolean);
+    if (!chon.length){ toast('Chưa tích sản phẩm nào'); return; }
+    chon.forEach(x => { const p = productOf(x.product.id); p.spThoiNhac = x.lastWeek.to; stamp(p); });
+    save(); closeModal(); render(); toast('Đã thôi nhắc ' + chon.length + ' sản phẩm');
+  });
+}
+/* ✎ Sắp lại menu */
+function menuModal(){
+  const c = menuDoc(), ds = navDuoc();
+  const than = () => NAV_NHOM.map(g => {
+    const t = ds.filter(n => n.g === g.id);
+    return !t.length ? '' : `<div class="fsec">${esc(g.label)}<span class="ln"></span></div>` + t.map(n => {
+      const gh = c.ghim.includes(n.id), an = c.an.includes(n.id);
+      return `<div class="mn-d ${an ? 'an' : ''}"><span class="i">${n.icon}</span><b class="grow">${esc(n.label)}</b>
+        <button class="btn sm ${gh ? 'pri' : ''}" data-mn="ghim" data-id="${n.id}">${gh ? '⭐ Đang ghim' : '☆ Ghim'}</button>
+        ${n.id === 'today' || n.id === 'settings' ? '<span class="mn-kg"></span>' : `<button class="btn sm" data-mn="an" data-id="${n.id}">${an ? 'Hiện lại' : 'Ẩn'}</button>`}</div>`;
+    }).join('');
+  }).join('');
+  const el = openModal('Sắp lại menu', `<div class="explain">Ghim trang hay dùng lên đầu, ẩn trang không dùng tới. Trang ẩn vẫn mở được bằng 🔍 Tìm, và dữ liệu không mất gì. Chỉ đổi trên máy này.</div><div id="mnds">${than()}</div>`,
+    `<div class="btns end"><button class="btn sm" data-mn="goc">Về mặc định</button><div class="grow"></div><button class="btn pri" data-act="closem">Xong</button></div>`);
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-mn]'); if (!b) return;
+    if (b.dataset.mn === 'goc'){ menuCfg = {dong:[], ghim:[], an:[]}; Object.assign(c, menuCfg); menuCfg = c; menuGhi(); }
+    else {
+      menuDoi(b.dataset.mn, b.dataset.id);
+      /* vừa ghim vừa ẩn thì vô nghĩa — cái bấm sau thắng */
+      const kia = b.dataset.mn === 'ghim' ? 'an' : 'ghim';
+      if (c[b.dataset.mn].includes(b.dataset.id) && c[kia].includes(b.dataset.id)) menuDoi(kia, b.dataset.id);
+    }
+    el.querySelector('#mnds').innerHTML = than();
+    renderSide();
+  });
 }
 
 function renderBar(){
@@ -421,7 +562,7 @@ function botAlertPop(a){
         ${may('botgio') ? '<button class="btn" data-ba="xem">Xem Bot giờ</button>' : ''}
         <button class="btn ba-ok" data-ba="ok">Đã biết, dùng tiếp</button>
       </div>
-      <div class="ba-ghi dim">Đã gửi Telegram. Chưa sửa xong thì ${lai} giờ sau hộp này hiện lại.</div>
+      <div class="ba-ghi dim">${a.tgErr === '' ? 'Đã gửi Telegram. ' : a.tgErr ? 'Chưa báo được qua Telegram (' + esc(a.tgErr) + '), bạn chỉ thấy ở đây. ' : ''}Chưa sửa xong thì ${lai} giờ sau hộp này hiện lại.</div>
     </div>`;
   if (!el){
     el = document.createElement('div'); el.id = 'botAlert'; el.className = 'ba-wrap';
@@ -1493,7 +1634,7 @@ function ensureRev(force){
   revV.busy = true;
   Server.revList(revV.days).then(r => { revV.rows = r.rows || []; revV.err = ''; })
     .catch(e => { revV.err = e.message || 'lỗi không rõ'; })
-    .finally(() => { revV.busy = false; if (route.page === 'settings') render(); });
+    .finally(() => { revV.busy = false; if (route.page === 'settings') renderNen(); });
 }
 function ensureRvNhac(){
   if (!window.Server || !Server.authed() || !may('rival')) return;
@@ -1502,7 +1643,7 @@ function ensureRvNhac(){
   Server.rvNhac().then(r => {
     const cu = JSON.stringify(rvNhacV.tasks || []);
     rvNhacV.tasks = Array.isArray(r.tasks) ? r.tasks : [];
-    if (JSON.stringify(rvNhacV.tasks) !== cu) render();
+    if (JSON.stringify(rvNhacV.tasks) !== cu) renderNen();
   }).catch(() => { rvNhacV.luc = Date.now() - (AD_TG_PHUT - 2) * 6e4; })
     .finally(() => { rvNhacV.busy = false; });
 }
@@ -1514,7 +1655,7 @@ function ensureAdTg(){
     const cu = JSON.stringify(adTg.tasks || []);
     adTg.tasks = Array.isArray(r.tasks) ? r.tasks : [];
     adTg.busy = false;
-    if (JSON.stringify(adTg.tasks) !== cu) render();
+    if (JSON.stringify(adTg.tasks) !== cu) renderNen();
   }).catch(() => {
     /* hỏng (mất mạng, máy chủ bận): thử lại sau 2 phút chứ không đợi đủ nửa giờ */
     adTg.busy = false; adTg.luc = Date.now() - (AD_TG_PHUT - 2) * 6e4;
@@ -1569,18 +1710,37 @@ function ensureBot(lamMoi){
   botv.busy = true; botv.luc = Date.now();
   Server.botView().then(r => { botv.data = r; botv.err = ''; botVeLaiCamp(); })
     .catch(e => { botv.err = e.message || 'lỗi không rõ'; })
-    .finally(() => { botv.busy = false; if (botDangMo()) render(); });
+    .finally(() => { botv.busy = false; if (botDangMo()) renderNen(); });
 }
 setInterval(() => { if (botDangMo() && !document.hidden) ensureBot(); }, 60e3);
 /* 📈 Tổng quan QC: số ngày chỉ đổi mỗi sáng một lần — 15 phút hỏi lại là thừa đủ */
 const AT_CU_PHUT = 15;
+/* Số quảng cáo theo ngày, cộng cả gian hàng — Tổng quan và Tổng quan QC, 10 phút hỏi lại */
+function ensureAdn(lamMoi){
+  if ((route.page !== 'dash' && route.page !== 'adtong') || !window.Server || !Server.authed() || !adnDuoc()) return;
+  if (adn.busy || (!lamMoi && adn.luc && Date.now() - adn.luc < 10 * 6e4)) return;
+  adn.busy = true; adn.luc = Date.now();
+  Server.adNgay().then(r => { adn.data = r; adn.err = ''; })
+    .catch(e => { adn.err = e.message || 'lỗi không rõ'; adn.luc = Date.now() - 8 * 6e4; })
+    .finally(() => { adn.busy = false; if (route.page === 'dash' || route.page === 'adtong') renderNen(); });
+}
+/* 🩺 Tình trạng những thứ tự chạy — chủ, trang Hôm nay, 5 phút hỏi lại */
+function ensureTt(){
+  if (route.page !== 'today' || !window.Server || !Server.authed() || !isOwner()) return;
+  if (ttv.busy || (ttv.luc && Date.now() - ttv.luc < 5 * 6e4)) return;
+  ttv.busy = true; ttv.luc = Date.now();
+  Server.tinhTrang().then(r => {
+    const cu = JSON.stringify(ttv.ds); ttv.ds = Array.isArray(r.ds) ? r.ds : [];
+    if (JSON.stringify(ttv.ds) !== cu && route.page === 'today') renderNen();
+  }).catch(() => {}).finally(() => { ttv.busy = false; });
+}
 function ensureAdTong(lamMoi){
   if (route.page !== 'adtong' || !window.Server || !Server.authed() || !may('adtong')) return;
   if (atv.busy || (!lamMoi && atv.luc && Date.now() - atv.luc < AT_CU_PHUT * 6e4)) return;
   atv.busy = true; atv.luc = Date.now();
   Server.adRadar().then(r => { atv.data = r; atv.err = ''; })
     .catch(e => { atv.err = e.message || 'lỗi không rõ'; })
-    .finally(() => { atv.busy = false; if (route.page === 'adtong') render(); });
+    .finally(() => { atv.busy = false; if (route.page === 'adtong') renderNen(); });
 }
 /* ⚡ Flash Sale: VPS gửi đề xuất mỗi chiều + danh sách mỗi giờ → 5 phút hỏi lại là đủ */
 function ensureFs(lamMoi){
@@ -1589,7 +1749,7 @@ function ensureFs(lamMoi){
   fsv.busy = true; fsv.luc = Date.now();
   Server.fsView().then(r => { fsv.data = r; fsv.err = ''; })
     .catch(e => { fsv.err = e.message || 'lỗi không rõ'; })
-    .finally(() => { fsv.busy = false; if (route.page === 'fsale') render(); });
+    .finally(() => { fsv.busy = false; if (route.page === 'fsale') renderNen(); });
 }
 /* Hộp chi tiết một chiến dịch: biểu đồ + mốc cải tiến, nằm riêng ngoài bảng cho dễ đọc */
 function atMoChiTiet(key){
@@ -3690,20 +3850,69 @@ function ideaGoLive(id){
 /* ============================================================
    TÌM KIẾM
    ============================================================ */
+/* Trang trong menu khớp chữ đang gõ — kể cả trang đã ẩn (✎ Sắp lại menu) */
+function trangTim(q){
+  const k = norm(q);
+  if (!k) return [];
+  return navDuoc().map(n => { const l = norm(n.label), d = norm(TITLES[n.id] || ''), t = norm(n.tk || '');
+    return {n, w: l.startsWith(k) ? 4 : l.includes(k) ? 3 : d.includes(k) ? 2 : (' ' + t).includes(' ' + k) ? 1 : 0}; })
+    .filter(x => x.w).sort((x, y) => y.w - x.w).map(x => x.n);
+}
+/* Trang vừa mở gần đây (trên máy này) — bày sẵn khi ô tìm còn trống */
+const GAN_KEY = 'kolhub.navGan';
+const ganDoc = () => { try { const a = JSON.parse(localStorage.getItem(GAN_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch(e){ return []; } };
+function ganGhi(id){
+  if (!NAV.some(n => n.id === id)) return;
+  const a = ganDoc(); if (a[0] === id) return;
+  try { localStorage.setItem(GAN_KEY, JSON.stringify([id].concat(a.filter(x => x !== id)).slice(0, 7))); } catch(e){}
+}
 function searchModal(){
-  const el = openModal('Tìm kiếm',
-    `<input class="inp" id="sq" placeholder="Gõ tên KOC, sản phẩm, mã giảm giá…" autocomplete="off">
+  const san = document.getElementById('sq');
+  if (san){ san.focus(); san.select(); return; }
+  const el = openModal('Tìm nhanh',
+    `<input class="inp" id="sq" placeholder="Tên trang, sản phẩm, KOC, từ khoá, bảng xây dựng…" autocomplete="off">
      <div id="sres" class="sres"></div>`, '', true);
   const q = el.querySelector('#sq'), box = el.querySelector('#sres');
-  const run = () => {
-    const r = searchAll(q.value, 30);
-    box.innerHTML = !q.value.trim() ? `<div class="dim" style="padding:16px">Bỏ dấu vẫn tìm được: gõ “linh chi” ra “Linh Chi”.</div>`
-      : r.length ? r.map(x => `<div class="li" data-act="${x.kind}" data-id="${x.id}">
+  let i = 0;
+  const trang = n => `<div class="li" data-act="nav" data-id="${n.id}"><span class="sr-i">${n.icon}</span>
+      <div class="grow"><div class="li-t">${esc(n.label)}</div></div><span class="chip acc">Trang</span></div>`;
+  /* một sản phẩm có tới ba trang riêng — cho nhảy thẳng vào trang cần */
+  const sp = x => [['product', 'Quảng cáo', may('ads')], ['spgo', 'Sức khoẻ', may('improve')], ['costsp', 'Giá vốn', may('cost')]].filter(t => t[2]);
+  const dong = x => {
+    const t = x.kind === 'product' ? sp(x) : null;
+    if (t && !t.length) return '';
+    return `<div class="li ${t ? 'li-sp' : ''}" data-act="${t ? t[0][0] : x.kind}" data-id="${esc(x.id)}">
           <div class="grow"><div class="li-t">${esc(x.title)}</div><div class="li-s">${esc(x.sub||'')}</div></div>
-          <span class="chip">${esc(KIND_LABEL[x.kind])}</span></div>`).join('')
-      : `<div class="dim" style="padding:16px">Không tìm thấy gì.</div>`;
+          ${t ? t.map(k => `<button class="btn sm" data-act="${k[0]}" data-id="${esc(x.id)}">${k[1]}</button>`).join('')
+              : `<span class="chip">${esc(x.nhan || KIND_LABEL[x.kind] || '')}</span>`}</div>`;
   };
+  const chon = n => {
+    const ds = [...box.querySelectorAll('.li')]; if (!ds.length) return;
+    i = (n + ds.length) % ds.length;
+    ds.forEach((d, k) => d.classList.toggle('dang', k === i));
+    ds[i].scrollIntoView({block:'nearest'});
+  };
+  const run = () => {
+    const k = q.value.trim();
+    if (!k){
+      const g = ganDoc().map(id => navDuoc().find(n => n.id === id)).filter(n => n && n.id !== route.page).slice(0, 6);
+      box.innerHTML = (g.length ? `<div class="sr-h">Vừa mở gần đây</div>` + g.map(trang).join('') : '') +
+        `<div class="dim" style="padding:12px 14px">Bỏ dấu vẫn tìm được: gõ “linh chi” ra “Linh Chi”. Mũi tên lên / xuống để chọn, Enter để mở.</div>`;
+    } else {
+      const h = trangTim(k).slice(0, 6).map(trang).join('') + searchAll(k, 30).map(dong).join('');
+      box.innerHTML = h || `<div class="dim" style="padding:16px">Không tìm thấy gì.</div>`;
+    }
+    chon(0);
+  };
+  /* chọn xong thì đóng ô tìm (thao tác mở hộp mới thì chỉ gỡ đúng ô này) */
+  box.addEventListener('click', e => { if (e.target.closest('[data-act]')) setTimeout(() => el.remove(), 0); });
   q.addEventListener('input', run);
+  q.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown'){ e.preventDefault(); chon(i + 1); }
+    else if (e.key === 'ArrowUp'){ e.preventDefault(); chon(i - 1); }
+    else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey){ e.preventDefault(); const d = box.querySelectorAll('.li')[i]; if (d) d.click(); }
+  });
   run();
 }
 
@@ -5385,6 +5594,33 @@ function launchStepCustomForm(id){
 
 const ACTIONS = {
   nav:  id => go(id),
+  navg: id => { menuDoi('dong', id); renderSide(); },
+  /* bảng gian hàng ở Tổng quan → Tổng quan QC lọc sẵn gian hàng đó */
+  dqshop: id => { ui.atShop = id; ui.atOpen = ''; go('adtong'); },
+  /* 🩺 Tình trạng */
+  ttgo: id => { const x = (ttv.ds || []).find(t => t.id === id); if (!x) return; if (x.go === 'rival') ui.rvTab = 'lich'; go(x.go); },
+  ttan: id => {
+    const x = (ttv.ds || []).find(t => t.id === id); if (!x) return;
+    const o = ttAnDoc(), nay = Date.now();
+    Object.keys(o).forEach(k => { if (!(o[k].den > nay)) delete o[k]; });
+    o[id] = {muc:x.muc, den:nay + TT_AN_NGAY * 864e5};
+    try { localStorage.setItem(TT_AN_KEY, JSON.stringify(o)); } catch(e){}
+    render();
+  },
+  tthien: () => { try { localStorage.removeItem(TT_AN_KEY); } catch(e){} render(); },
+  /* 📥 nhắc nạp số liệu tuần: hoãn cả nhóm / thôi nhắc từng sản phẩm / nhắc lại hết */
+  naphoan: () => {
+    const ds = spDueImport().filter(x => x.due <= today()); if (!ds.length) return;
+    ds.forEach(x => { const p = productOf(x.product.id); p.spSnoozeUntil = addDays(today(), 7); stamp(p); });
+    save(); render(); toast('Sẽ nhắc lại ngày ' + fmtDate(addDays(today(), 7)));
+  },
+  napthoi: () => napThoiModal(),
+  naplai: () => {
+    const ds = products().filter(p => !p.archived && spDaThoi(p)); if (!ds.length) return;
+    ds.forEach(p => { p.spThoiNhac = ''; stamp(p); });
+    save(); render(); toast('Đã bật lại nhắc cho ' + ds.length + ' sản phẩm');
+  },
+  menusua: () => menuModal(),
   /* ---- Theo dõi đối thủ ---- */
   rvkw:     id => { ui.rvKw = id; ui.rvDate = ''; ui.rvAll = false; render(); },
   rvdate:   id => { ui.rvDate = id; render(); },
@@ -7034,9 +7270,7 @@ async function loadChat(r){
         cx.day = r.day || []; cx.dayVer = r.dayVer || 0; cx.dayBot = r.dayBot == null ? -1 : r.dayBot; }
   catch(e){ cx.err = e.message || 'lỗi không rõ'; }
   cx.busy = false;
-  /* Đang gõ trong ô trả lời thì không vẽ lại (vẽ lại là mất con trỏ) — chữ đã giữ trong cx.nhap */
-  const a = document.activeElement;
-  if (route.page === 'chat' && !(a && a.matches && a.matches('textarea[data-cx], textarea[data-cxd]'))) render();
+  if (route.page === 'chat') renderNen();
 }
 /* Đang ở trang thì tự hỏi lại mỗi 30 giây — có lệnh đang chờ bot gửi thì 8 giây */
 setInterval(() => {
@@ -7067,8 +7301,13 @@ function viewChat(){
     return emptyBox('Mục này cần máy chủ', 'Tin khách lưu trên máy chủ — đăng nhập rồi mở lại.');
   const tab = ['cho','theo','xong','day'].includes(ui.cxTab) ? ui.cxTab : 'cho';
   const dem = t => cx.items.filter(x => x.trang === t).length;
-  const ds = cx.items.filter(x => x.trang === tab)
-    .sort((a, b) => tab === 'xong' ? String(b.xong_at).localeCompare(String(a.xong_at)) : (a.tKhach || 0) - (b.tKhach || 0));
+  /* Chờ trả lời: ai đợi lâu nhất lên đầu. Cần theo dõi: mới nhất lên đầu — việc cũ hai tuần
+     đứng đầu danh sách thì việc hôm nay không ai thấy. */
+  const tatCa = cx.items.filter(x => x.trang === tab)
+    .sort((a, b) => tab === 'xong' ? String(b.xong_at).localeCompare(String(a.xong_at)) : tab === 'theo' ? (b.tKhach || 0) - (a.tKhach || 0) : (a.tKhach || 0) - (b.tKhach || 0));
+  const k = norm(ui.cxQ || ''), loc = tab === 'theo' || tab === 'xong';
+  const ds = !loc ? tatCa : tatCa.filter(x => (!ui.cxLoai || x.hanh_dong === ui.cxLoai) && (!ui.cxKenh || x.kenh === ui.cxKenh) &&
+    (!k || norm([x.khach, x.bao_ban, x.kenh].concat(x.tin || []).join(' ')).includes(k)));
   const botMs = Date.parse(cx.botAt || '') || 0;
   const botCu = !botMs || Date.now() - botMs > 5 * 6e4;
   const dau = `<div class="cx-head">
@@ -7084,17 +7323,57 @@ function viewChat(){
   if (cx.err) return dau + `<div class="card"><b class="bad">Không tải được:</b> ${esc(cx.err)}</div>`;
   if (!cx.luc || (cx.busy && !cx.items.length && !cx.day.length)) return dau + `<div class="card dim">Đang tải…</div>`;
   if (tab === 'day') return dau + cxDayView();
-  if (!ds.length) return dau + emptyBox(tab === 'cho' ? 'Không có khách nào đang chờ 🎉' : tab === 'theo' ? 'Không còn việc cần theo dõi' : 'Chưa có gì trong 3 ngày qua',
+  const thanh = loc && tatCa.length > 5 ? cxThanh(tatCa, tab) : '';
+  const vua = tab === 'theo' && cx.vuaDon && cx.vuaDon.length ? `<div class="cx-vua">✅ Vừa đóng ${cx.vuaDon.length} việc cũ. <button class="btn sm" data-act="cxhoan">↩ Hoàn tác</button> <button class="btn sm" data-act="cxthoi">Đóng</button></div>` : '';
+  if (!ds.length && tatCa.length) return dau + vua + thanh + `<div class="card dim">Không có tin nào khớp bộ lọc.</div>`;
+  if (!ds.length) return dau + vua + emptyBox(tab === 'cho' ? 'Không có khách nào đang chờ 🎉' : tab === 'theo' ? 'Không còn việc cần theo dõi' : 'Chưa có gì trong 3 ngày qua',
     tab === 'cho' ? 'Tin chào, cảm ơn… bot đã tự trả lời. Tin nào cần bạn sẽ hiện ở đây.' : '');
-  return dau + `<div class="cx-list">${ds.map(cxCard).join('')}</div>`;
+  const n = Math.max(CX_TRANG, +ui.cxN || 0);
+  return dau + vua + thanh + `<div class="cx-list">${ds.slice(0, n).map(cxCard).join('')}</div>` +
+    (ds.length > n ? `<div class="btns" style="margin-top:12px"><button class="btn" data-act="cxthem">Xem thêm ${Math.min(CX_TRANG, ds.length - n)} tin (còn ${ds.length - n})</button></div>` : '');
 }
+const CX_TRANG = 40;
+/* Thanh lọc của Cần theo dõi / Đã xong */
+function cxThanh(ds, tab){
+  const loai = [...new Set(ds.map(x => x.hanh_dong))].filter(h => CX_NHAN[h]), kenh = [...new Set(ds.map(x => x.kenh).filter(Boolean))].sort();
+  return `<div class="filters cx-loc">
+    <input class="inp sm grow" placeholder="Tìm tên khách, chữ trong tin…" data-inp="cxQ" value="${esc(ui.cxQ || '')}">
+    ${loai.length > 1 ? `<select class="inp sm" data-inp="cxLoai"><option value="">Mọi loại (${ds.length})</option>${loai.map(h =>
+      `<option value="${esc(h)}" ${ui.cxLoai === h ? 'selected' : ''}>${CX_NHAN[h]} (${ds.filter(x => x.hanh_dong === h).length})</option>`).join('')}</select>` : ''}
+    ${kenh.length > 1 ? `<select class="inp sm" data-inp="cxKenh"><option value="">Mọi gian hàng</option>${kenh.map(t =>
+      `<option ${ui.cxKenh === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
+    ${tab === 'theo' ? '<button class="btn sm" data-act="cxdon">🧹 Dọn việc cũ…</button>' : ''}
+  </div>`;
+}
+/* 🧹 Dọn việc cũ: đóng một lượt những việc đã trả lời khách từ lâu */
+function cxDonModal(){
+  const theo = cx.items.filter(x => x.trang === 'theo');
+  const muc = [[1, 'Cũ hơn 1 ngày'], [3, 'Cũ hơn 3 ngày'], [7, 'Cũ hơn 1 tuần'], [0, 'Tất cả']].map(([d, l]) => {
+    const truoc = new Date(Date.now() - d * 864e5 + (d ? 0 : 6e4)).toISOString().slice(0, 19) + 'Z';
+    return {d, l, truoc, n: theo.filter(x => String(x.at) < truoc).length};
+  });
+  const el = openModal('Dọn việc cũ', `<div class="explain">Những việc này shop <b>đã trả lời khách</b> trong Sapo, chỉ còn ghi chú để theo dõi. Đóng rồi vẫn xem lại được 3 ngày ở mục Đã xong, và có nút Hoàn tác ngay sau khi bấm.</div>
+    <div class="cx-don">${muc.map((m, i) => `<button class="btn" data-don="${i}" ${m.n ? '' : 'disabled'}>${m.l}<b>${m.n} việc</b></button>`).join('')}</div>`);
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-don]'); if (!b || b.disabled) return;
+    el.querySelectorAll('[data-don]').forEach(x => { x.disabled = true; });
+    try {
+      const r = await Server.chatDon({truoc: muc[+b.dataset.don].truoc});
+      cx.vuaDon = r.don || []; closeModal(); await loadChat(r); render(); toast('Đã đóng ' + cx.vuaDon.length + ' việc');
+    } catch(err){ toast(err.message || 'Không dọn được'); closeModal(); }
+  });
+}
+/* Tin không phải chữ: Sapo ghi bằng mã trong ngoặc vuông — đổi ra lời cho dễ hiểu */
+const CX_TIN_MA = {'[faq_liveagent]':'(bấm nút gặp nhân viên)', '[sticker]':'(gửi nhãn dán)', '[video]':'(gửi video)', '[gửi ảnh]':'(gửi ảnh)',
+  '[image_and_text]':'(gửi ảnh kèm chữ)', '[return_refund_card]':'(thẻ trả hàng / hoàn tiền)', '[tiktok_shop_product]':'(gửi thẻ sản phẩm TikTok)'};
 function cxCard(x){
   const id = esc(x.conv), l = x.lenh;
-  const tin = (x.tin || []).map(t => `<div class="cx-tin">👤 ${esc(t)}</div>`).join('');
+  const tin = (x.tin || []).map(t => { const m = CX_TIN_MA[String(t).trim()];
+    return `<div class="cx-tin${m ? ' dim' : ''}">👤 ${esc(m || t)}</div>`; }).join('');
   const nhan = CX_NHAN[x.hanh_dong] || '';
   const ten = x.khach ? `<button class="cx-ten" data-act="cxten" data-id="${id}" title="Chép tên khách để dán vào ô tìm của Sapo">📋 Chép tên</button>` : '';
   const head = `<div class="cx-top"><b>${esc(x.khach || 'Khách')}</b>${ten}
-      <span class="dim">· ${esc(x.kenh)} · ${esc(cxGio(x.tKhach))}</span>${nhan ? `<span class="cx-tag cx-${esc(x.hanh_dong)}">${nhan}</span>` : ''}</div>`;
+      <span class="dim">${esc(x.kenh)} · ${esc(cxGio(x.tKhach))}</span>${nhan ? `<span class="cx-tag cx-${esc(x.hanh_dong)}">${nhan}</span>` : ''}</div>`;
   const bao = x.bao_ban ? `<div class="cx-bao">📌 ${esc(x.bao_ban)}</div>` : '';
   const day = `<button class="btn sm" data-act="cxday" data-id="${id}" title="Lưu câu hỏi này và câu trả lời đúng để bot tự trả lời lần sau">🎓 Dạy bot</button>`;
   const dayO = cx.dayMo === x.conv ? cxDayO() : '';
@@ -7162,7 +7441,14 @@ async function cxLam(conv, act, text){
   finally { delete cx.dang[conv]; render(); }
 }
 Object.assign(ACTIONS, {
-  cxtab:  id => { ui.cxTab = id; render(); },
+  cxtab:  id => { ui.cxTab = id; ui.cxN = 0; render(); window.scrollTo(0, 0); },
+  cxthem: () => { ui.cxN = Math.max(CX_TRANG, +ui.cxN || 0) + CX_TRANG; render(); },
+  cxdon:  () => cxDonModal(),
+  cxthoi: () => { cx.vuaDon = null; render(); },
+  cxhoan: async () => {
+    try { const r = await Server.chatDon({mo: cx.vuaDon || []}); cx.vuaDon = null; await loadChat(r); render(); toast('Đã mở lại ' + (r.don || []).length + ' việc'); }
+    catch(e){ toast(e.message || 'Không hoàn tác được'); }
+  },
   cxgui:  async id => {
     const x = cx.items.find(i => i.conv === id); if (!x) return;
     const t = (cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '').trim();

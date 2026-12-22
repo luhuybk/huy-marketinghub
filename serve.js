@@ -735,6 +735,18 @@ function api(req, res, body){
       const r = chatAct(String(inp.conv || ''), String(inp.act || ''), String(inp.text || ''), (me && me.name) || '');
       return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
     }
+    case 'chat_don': {
+      if (!perm('chat')) return;
+      const r = chatDon(inp, (me && me.name) || '');
+      return r.error ? fail(r.error) : send(Object.assign({ok:true, don:r.don}, chatList()));
+    }
+    /* 🩺 Tình trạng: chỉ tính trên máy chủ PHP (ttDanhSach) — ở đây trả danh sách trống */
+    case 'tinh_trang': { if (!owner()) return; return send({ok:true, ds:[]}); }
+    case 'ad_ngay': {
+      if (!need()) return;
+      if (!['adtong', 'adreport', 'ads'].some(q => khMay(me, q))) return fail('Tài khoản này chưa được xem số quảng cáo.', 403);
+      return send(Object.assign({ok:true}, adNgay()));
+    }
     case 'chat_day': {
       if (!perm('chat')) return;
       const r = chatDay(inp, (me && me.name) || '');
@@ -855,7 +867,8 @@ function api(req, res, body){
           if (!g || typeof g !== 'object') return;
           const oldHour = c.feeds[f].hour;
           c.feeds[f] = {on: !!g.on, chat:String(g.chat || '').trim(), topic:String(g.topic || '').trim(),
-                        hour: Math.max(0, Math.min(23, g.hour == null ? oldHour : +g.hour || 0))};
+                        hour: Math.max(0, Math.min(23, g.hour == null ? oldHour : +g.hour || 0)),
+                        lead: Math.max(0, Math.min(30, g.lead == null ? c.feeds[f].lead : +g.lead || 0))};
           if (c.feeds[f].hour !== oldHour) changedHours.push(f);
         });
       }
@@ -1329,6 +1342,17 @@ function adMocSet(inp, by){
   if (ds.length) all[key] = ds; else delete all[key];
   kvSet('ad_moc', all);
   return {moc:all};
+}
+/* Số quảng cáo cộng theo gian hàng + ngày — bản Node của adNgay() (api/lib.php) */
+function adNgay(soNgay = 400){
+  const D = db(); adTables(D); botTables();
+  const nay = vnNow().date, tu = ngayCong(nay, -soNgay), o = {}, gio = {};
+  const dat = (r, src) => { const s = o[r.shop] = o[r.shop] || {}; if (!s[r.date]) s[r.date] = [r.c, r.g, r.v, r.k].map(x => Math.round(x || 0)).concat(src); };
+  D.prepare('SELECT shop, date, SUM(cost) c, SUM(gmv) g, SUM(conv) v, SUM(clicks) k FROM ad_raw WHERE date >= ? GROUP BY shop, date').all(tu).forEach(r => dat(r, 'r'));
+  D.prepare('SELECT shop, date, SUM(cost) c, SUM(gmv) g, SUM(orders) v, SUM(clicks) k, MAX(CASE WHEN cost > 0 THEN hour ELSE -1 END) h FROM bot_hour WHERE date >= ? GROUP BY shop, date')
+    .all(tu).forEach(r => { if (r.date === nay && r.h >= 0) gio[r.shop] = r.h; dat(r, 'b'); });
+  const shops = Object.keys(o).sort();
+  return {shops, ngay: shops.flatMap((t, i) => Object.keys(o[t]).sort().map(d => [i, d, ...o[t][d]])), gio, nay};
 }
 function adRadarData(soNgay = 400){
   const D = db(); adTables(D);
@@ -1825,7 +1849,7 @@ function botAlertFor(u){
   if (!khMay(u, 'botgio')) return null;
   try { botTables(); botAlertKiemIm(); } catch(e){}
   const a = kvGet('bot_alert', null);
-  return botAlertChin(a) ? {id:String(a.id), loai:a.loai, ly:a.ly || '', tu:a.tu || '', lan:a.lan | 0} : null;
+  return botAlertChin(a) ? {id:String(a.id), loai:a.loai, ly:a.ly || '', tu:a.tu || '', lan:a.lan | 0, tgErr:a.tgErr || (a.tg ? '' : 'chưa gửi được')} : null;
 }
 function botView(){
   botTables();
@@ -2015,13 +2039,30 @@ function chatList(){
   const lenh = {};
   for (const l of D.prepare('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)').all())
     lenh[l.conv] = {id:l.id, trang:l.trang, kq:l.kq || '', at:l.at, by:l.by_name, text:l.text};
-  const items = D.prepare(`SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ? ORDER BY at DESC LIMIT 300`)
+  const items = D.prepare(`SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ?
+      ORDER BY CASE trang WHEN 'cho' THEN 0 WHEN 'theo' THEN 1 ELSE 2 END, at DESC LIMIT 700`)
     .all(new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19) + 'Z')
     .map(r => { let d = {}; try { d = JSON.parse(r.data) || {}; } catch(e){}
       return Object.assign(d, {conv:r.conv, trang:r.trang, at:r.at, xong_at:r.xong_at, xong_by:r.xong_by, lenh:lenh[r.conv] || null}); });
   const bot = kvGet('chat_bot_at', '');
   const dayBot = parseInt(kvGet('chat_day_bot', -1));
   return {items, botAt: typeof bot === 'string' ? bot : '', day: chatDayList(D), dayVer: chatDayVer(), dayBot: isNaN(dayBot) ? -1 : dayBot};
+}
+/* Dọn mục Cần theo dõi — bản Node của chatDon() (api/lib.php) */
+function chatDon(inp, by){
+  const D = db(); chatTables(D);
+  const don = [];
+  if (Array.isArray(inp.mo)){
+    const st = D.prepare("UPDATE chat_viec SET trang = 'theo', xong_at = NULL, xong_by = ? WHERE conv = ? AND trang = 'xong'");
+    inp.mo.slice(0, 1000).forEach(x => { if (Array.isArray(x) && st.run(chatTxt(x[1], 60) || 'Sapo', String(x[0] || '')).changes) don.push(x); });
+    return {don};
+  }
+  const truoc = String(inp.truoc || '');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(truoc)) return {error:'Thiếu mốc giờ.'};
+  const st = D.prepare("UPDATE chat_viec SET trang = 'xong', xong_at = ?, xong_by = ? WHERE conv = ? AND trang = 'theo'");
+  D.prepare("SELECT conv, xong_by FROM chat_viec WHERE trang = 'theo' AND at < ? ORDER BY at").all(truoc.slice(0, 19) + 'Z')
+    .forEach(r => { if (st.run(chatNow(), String(by || '').slice(0, 60), r.conv).changes) don.push([r.conv, r.xong_by || '']); });
+  return {don};
 }
 function chatAct(conv, act, text, by){
   const D = db(); chatTables(D);

@@ -38,6 +38,9 @@ if (!hash_equals($want, $key)) {
   done('Sai khoá.');
 }
 
+/* mốc "lịch có chạy không" cho 🩺 Tình trạng ở trang Hôm nay */
+try { kvSet('cron_at', gmdate('Y-m-d\TH:i:s\Z')); } catch (Throwable $e) {}
+
 /* 🚨 bot QC im lặng quá 20 phút → Telegram (botAlertKiemIm trong lib.php). Chạy TRƯỚC công tắc
    "bật nhắc": báo động bot không phụ thuộc lịch nhắc việc. */
 try { botAlertKiemIm(); } catch (Throwable $e) {}
