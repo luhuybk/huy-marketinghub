@@ -172,28 +172,32 @@ if (count($parts) < 3 || $parts[0] !== '1') { $answer('Nút này của bản cũ
 /* Hoàn tác kỳ số liệu bot vừa ghi. Xử lý trước vì nó thao tác thẳng trên
    bản ghi, không phải một việc trong danh sách nhắc. */
 if ($op === 'undo') {
-  $at = gmdate('Y-m-d\TH:i:s.v\Z');
-  $st = db()->prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?');
-  $st->execute([$at, 'adperiods', $taskId]);
-  if ($st->rowCount() > 0) { $answer('Đã xoá kỳ vừa ghi'); $stamp('<b>đã xoá</b>'); }
+  $xoa = giuSo(function () use ($taskId) {
+    $cu = itemLuc('adperiods', $taskId);
+    if ($cu === '') return false;
+    db()->prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?')
+        ->execute([isoSau($cu), 'adperiods', $taskId]);
+    return true;
+  });
+  if ($xoa)                { $answer('Đã xoá kỳ vừa ghi'); $stamp('<b>đã xoá</b>'); }
   else                     { $answer('Không tìm thấy kỳ đó nữa'); }
   bye();
 }
 
 $tasks = kvGet('reminders', []) ?: [];
 $task  = null;
-foreach ($tasks as $i => $t) if ((string)($t['id'] ?? '') === $taskId) { $task = $t; $tIdx = $i; break; }
+foreach ($tasks as $t) if ((string)($t['id'] ?? '') === $taskId) { $task = $t; break; }
 /* Việc máy chủ tự dựng (gợi ý nâng ROAS mục tiêu) không nằm trong danh sách
    app đẩy lên. Nó đi đường riêng ở nhánh `done` (auto:true) và không có
-   dueField, nên hai nhánh ghi lại danh sách bên dưới không bao giờ chạy tới
-   với nó ($tIdx = -1 chỉ để biến có mặt). */
+   dueField, nên hai nhánh sửa lại danh sách bên dưới không bao giờ chạy tới
+   với nó. */
 if ($task === null) {
-  try { foreach (adTgTasks() as $t) if ($t['id'] === $taskId) { $task = $t; $tIdx = -1; break; } }
+  try { foreach (adTgTasks() as $t) if ($t['id'] === $taskId) { $task = $t; break; } }
   catch (Throwable $e) {}
 }
 /* việc "Quét đối thủ" (rvNhac) — chỉ hoãn được, quét xong thì tự hết */
 if ($task === null) {
-  try { foreach (rvNhacTasks() as $t) if ($t['id'] === $taskId) { $task = $t; $tIdx = -1; break; } }
+  try { foreach (rvNhacTasks() as $t) if ($t['id'] === $taskId) { $task = $t; break; } }
   catch (Throwable $e) {}
 }
 if ($task === null) {
@@ -204,7 +208,7 @@ if ($task === null) {
 $feed = (string)($task['feed'] ?? 'booking');
 
 /* Bỏ việc ra khỏi bộ nhớ "hôm nay đã nhắc rồi", để lúc hết hạn hoãn
-   cron còn nhắc lại được. */
+   cron còn nhắc lại được. Luôn gọi trong giuSo(). */
 $unsend = function () use ($feed, $taskId) {
   $last = kvGet('tg_last', []) ?: [];
   if (!isset($last[$feed]['ids'])) return;
@@ -223,11 +227,13 @@ switch ($op) {
       bye();
     }
     if (empty($task['doneSet'])) { $answer('Việc này không đánh dấu xong từ đây được.'); bye(); }
-    [$ok, $msg] = itemApply((array)($task['ref'] ?? []), (array)$task['doneSet'], $today);
+    [$ok, $msg] = giuSo(function () use ($task, $taskId, $today) {
+      $r = itemApply((array)($task['ref'] ?? []), (array)$task['doneSet'], $today);
+      /* rút khỏi danh sách nhắc luôn, khỏi mai lại gọi dậy */
+      if ($r[0]) nhacSua($taskId, fn($t) => null);
+      return $r;
+    });
     if (!$ok) { $answer($msg); $stamp($msg); bye(); }
-    /* rút khỏi danh sách nhắc luôn, khỏi mai lại gọi dậy */
-    array_splice($tasks, $tIdx, 1);
-    kvSet('reminders', array_values($tasks));
     $answer('Đã ghi nhận ✅');
     $stamp('<b>đã xong</b> · ' . $nowVn->format('H:i d/m'));
     bye();
@@ -238,11 +244,13 @@ switch ($op) {
   case 's12': {
     $h  = $op === 's4' ? 4 : 12;
     $to = (clone $nowVn)->modify("+$h hours");
-    $sn = kvGet('tg_snooze', []) ?: [];
-    /* lưu theo UTC để cron so sánh chuỗi mà không phải lo múi giờ */
-    $sn[$taskId] = (clone $to)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
-    kvSet('tg_snooze', (object)$sn);
-    $unsend();
+    giuSo(function () use ($to, $taskId, $unsend) {
+      $sn = kvGet('tg_snooze', []) ?: [];
+      /* lưu theo UTC để cron so sánh chuỗi mà không phải lo múi giờ */
+      $sn[$taskId] = (clone $to)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+      kvSet('tg_snooze', (object)$sn);
+      $unsend();
+    });
     $answer('Sẽ nhắc lại lúc ' . $to->format('H:i'));
     $stamp('hoãn tới <b>' . $to->format('H:i d/m') . '</b> · hạn cũ giữ nguyên');
     bye();
@@ -254,13 +262,16 @@ switch ($op) {
     $n = $op === 'd1' ? 1 : 3;
     if (empty($task['dueField'])) { $answer('Việc này không dời hạn từ đây được.'); bye(); }
     $new = (clone $nowVn)->modify("+$n days")->format('Y-m-d');
-    [$ok, $msg] = itemApply((array)($task['ref'] ?? []), [(string)$task['dueField'] => $new], $today);
+    [$ok, $msg] = giuSo(function () use ($task, $taskId, $new, $today, $unsend) {
+      $r = itemApply((array)($task['ref'] ?? []), [(string)$task['dueField'] => $new], $today);
+      if (!$r[0]) return $r;
+      /* Sửa luôn ngày trong danh sách nhắc. Không sửa thì tới mai cron vẫn
+         đọc ngày cũ và nhắc lại, cho tới khi bạn mở app đẩy danh sách mới. */
+      nhacSua($taskId, fn($t) => array_merge($t, ['due' => $new]));
+      $unsend();
+      return $r;
+    });
     if (!$ok) { $answer($msg); $stamp($msg); bye(); }
-    /* Sửa luôn ngày trong danh sách nhắc. Không sửa thì tới mai cron vẫn
-       đọc ngày cũ và nhắc lại, cho tới khi bạn mở app đẩy danh sách mới. */
-    $tasks[$tIdx]['due'] = $new;
-    kvSet('reminders', array_values($tasks));
-    $unsend();
     $answer('Đã dời hạn sang ' . date('d/m', (int)strtotime($new)));
     $stamp('dời hạn sang <b>' . date('d/m/Y', (int)strtotime($new)) . '</b>');
     bye();

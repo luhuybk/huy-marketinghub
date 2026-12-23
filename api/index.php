@@ -170,8 +170,17 @@ switch ($action) {
 
   case 'login': {
     $name = (string)($in['name'] ?? '');
-    if (failCount() >= FAIL_MAX || failCount(failTen($name)) >= FAIL_TEN)
-      fail('Sai quá nhiều lần. Thử lại sau 15 phút.', 429);
+    /* Ghi sẵn một lần sai rồi mới dò mật khẩu, đúng thì xoá đi ở dưới. Đếm trước, ghi sau thì
+       trăm yêu cầu bắn cùng lúc đều thấy "chưa sai lần nào" và đều được thử: cái trần thành
+       ra không có. */
+    $cho = giuSo(function () use ($name) {
+      if (failCount() >= FAIL_MAX || failCount(failTen($name)) >= FAIL_TEN) return false;
+      $ghi = db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)');
+      $ghi->execute([clientIp(), time()]);
+      $ghi->execute([failTen($name), time()]);
+      return true;
+    });
+    if (!$cho) fail('Sai quá nhiều lần. Thử lại sau 15 phút.', 429);
 
     $pw   = (string)($in['password'] ?? '');
 
@@ -185,9 +194,6 @@ switch ($action) {
       else                    { $u = userForLogin($name, $pw); }
     }
     if (!$u && !$cuuHo) {
-      $ghi = db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)');
-      $ghi->execute([clientIp(), time()]);
-      $ghi->execute([failTen($name), time()]);
       usleep(400000);                        // làm chậm mỗi lần thử
       $left = max(0, FAIL_MAX - failCount());
       /* Cố ý không nói sai tên hay sai mật khẩu: nói ra là ai cũng dò được
@@ -196,6 +202,14 @@ switch ($action) {
                      : 'Sai quá nhiều lần. Thử lại sau 15 phút.', 401);
     }
 
+    /* Trong lúc dò (dò cố ý chậm) chủ có thể vừa đổi mật khẩu hay khoá tài khoản này, và đã
+       đá mọi máy đang mở: xem lại lần cuối, không thì máy này lọt vào sau. */
+    db()->beginTransaction();
+    if ($u) {
+      $nay = khUserById((string)$u['id']);
+      if (!$nay || (int)$nay['disabled'] === 1 || $nay['pass_hash'] !== $u['pass_hash'])
+        fail('Tài khoản này vừa được đổi. Đăng nhập lại nhé.', 401);
+    }
     db()->prepare('DELETE FROM login_fails WHERE ip IN (?, ?)')->execute([clientIp(), failTen($name)]);
     db()->exec("DELETE FROM sessions WHERE expires_at < '" . gmdate('c') . "'");
 
@@ -209,6 +223,7 @@ switch ($action) {
                    substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 120), $role, $uid]);
     if ($uid !== '') db()->prepare('UPDATE users SET last_seen = ? WHERE id = ?')
                          ->execute([gmdate('c'), $uid]);
+    db()->commit();
     setSessionCookie($token, $exp);
     out(['ok' => true, 'auth' => true, 'role' => $role,
          'name' => $u['name'] ?? 'Chủ',
@@ -271,10 +286,17 @@ switch ($action) {
 
     if ($name === '')            fail('Chưa đặt tên tài khoản');
     if (mb_strlen($name) > 40)   fail('Tên dài quá 40 ký tự');
+    if ($pw !== '' && mb_strlen($pw) < 8) fail('Mật khẩu nên từ 8 ký tự trở lên');
+    if ($id === '' && $pw === '')         fail('Tài khoản mới phải có mật khẩu');
+    $bam = $pw === '' ? '' : khMakeHash($pw);     // băm lâu, làm xong rồi mới giữ sổ
+    $me  = currentUser();
+
+    /* Kiểm và ghi trong một lần giữ sổ: hai chủ cùng hạ quyền nhau một lúc mà mỗi bên đều
+       đếm "vẫn còn hai chủ" thì cuối cùng không còn ai vào được Cài đặt. */
+    db()->beginTransaction();
     $clash = khUserByName($name);
     if ($clash && $clash['id'] !== $id) fail('Đã có tài khoản tên "' . $name . '" rồi');
 
-    $me  = currentUser();
     $cur = $id === '' ? null : khUserById($id);
     if ($id !== '' && !$cur) fail('Không tìm thấy tài khoản này', 404);
 
@@ -285,42 +307,42 @@ switch ($action) {
     if ($cur && ($cur['role'] ?? '') === 'owner' && $role !== 'owner' && khOwnerCount() <= 1)
       fail('Đây là tài khoản chủ cuối cùng — hạ quyền nó thì không còn ai vào được Cài đặt.');
 
-    if ($pw !== '' && mb_strlen($pw) < 8) fail('Mật khẩu nên từ 8 ký tự trở lên');
-    if ($id === '' && $pw === '')         fail('Tài khoản mới phải có mật khẩu');
-
     $now = gmdate('c');
     if ($id === '') {
       $id = bin2hex(random_bytes(8));
       db()->prepare('INSERT INTO users (id, name, norm, pass_hash, role, perms, disabled, created_at, updated_at)
                      VALUES (?,?,?,?,?,?,?,?,?)')
-          ->execute([$id, $name, khNorm($name), khMakeHash($pw), $role,
+          ->execute([$id, $name, khNorm($name), $bam, $role,
                      json_encode($perms, JSON_UNESCAPED_UNICODE), $off ? 1 : 0, $now, $now]);
     } else {
       db()->prepare('UPDATE users SET name=?, norm=?, role=?, perms=?, disabled=?, updated_at=? WHERE id=?')
           ->execute([$name, khNorm($name), $role,
                      json_encode($perms, JSON_UNESCAPED_UNICODE), $off ? 1 : 0, $now, $id]);
       if ($pw !== '')
-        db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([khMakeHash($pw), $id]);
+        db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([$bam, $id]);
       /* Khoá tài khoản hoặc đổi mật khẩu thì đá luôn mọi máy đang mở bằng
          tài khoản đó. Không làm thì "khoá" chỉ có nghĩa là "lần sau không
          đăng nhập lại được" — người đang mở app vẫn dùng tiếp hàng tháng. */
       if ($off || $pw !== '')
         db()->prepare('DELETE FROM sessions WHERE user_id = ?')->execute([$id]);
     }
+    db()->commit();
     out(['ok' => true, 'id' => $id]);
   }
 
   case 'user_del': {
     requireOwner();
     $id = (string)($in['id'] ?? '');
+    $me = currentUser();
+    db()->beginTransaction();                     // xem user_save
     $u  = khUserById($id);
     if (!$u) fail('Không tìm thấy tài khoản này', 404);
-    $me = currentUser();
     if ($u['id'] === ($me['id'] ?? '')) fail('Không xoá được tài khoản bạn đang dùng.');
     if (($u['role'] ?? '') === 'owner' && khOwnerCount() <= 1)
       fail('Đây là tài khoản chủ cuối cùng, xoá thì không còn ai vào được Cài đặt.');
     db()->prepare('DELETE FROM sessions WHERE user_id = ?')->execute([$id]);
     db()->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
+    db()->commit();
     out(['ok' => true]);
   }
 
@@ -501,6 +523,7 @@ switch ($action) {
   case 'ingest_set': {
     requireOwner();
     $id = (string)($in['id'] ?? '');
+    db()->beginTransaction();                     // bot vẫn đang báo về và ghi vào chính danh sách này
     $devs = ingestDevs();
     if (!isset($devs[$id])) fail('Không thấy thiết bị này.', 404);
     $lam = (string)($in['do'] ?? '');
@@ -509,6 +532,7 @@ switch ($action) {
     elseif ($lam === 'del')  { unset($devs[$id]); }
     else fail('Không hiểu thao tác.');
     kvSet('ingest_devs', $devs);
+    db()->commit();
     out(['ok' => true]);
   }
 
@@ -570,9 +594,11 @@ switch ($action) {
     requireOwner();
     $pdo = db(); rvTables($pdo);
     $id = (string)($in['id'] ?? '');
+    $pdo->beginTransaction();
     $pdo->prepare('DELETE FROM rv_shscan WHERE shop_id = ?')->execute([$id]);
     $pdo->prepare('DELETE FROM rv_shdeep WHERE shop_id = ?')->execute([$id]);
     $pdo->prepare('DELETE FROM rv_shop WHERE id = ?')->execute([$id]);
+    $pdo->commit();
     out(['ok' => true]);
   }
   /* ---- Ảnh của bảng xây dựng sản phẩm (xem imgSave ở lib.php) ---- */
@@ -628,6 +654,7 @@ switch ($action) {
     $kw = trim((string)preg_replace('/\s+/u', ' ', (string)($in['kw'] ?? '')));
     if ($kw === '' || mb_strlen($kw, 'UTF-8') > 120) fail('Từ khoá trống hoặc quá dài.');
     $id = (string)($in['id'] ?? '');
+    $pdo->beginTransaction();
     foreach (rvKwList(true) as $k)
       if ($k['id'] !== $id && rvNorm($k['kw']) === rvNorm($kw)) fail('Từ khoá này đã có trong danh sách.');
     $kind = rvKind($in['kind'] ?? '');
@@ -648,25 +675,30 @@ switch ($action) {
       $pdo->prepare('INSERT INTO rv_kw (id, kw, kind, note, off, every, up, created) VALUES (?,?,?,?,?,?,?,?)')
           ->execute([$id, $kw, $kind, $note, $off, $every, $up, gmdate('c')]);
     }
+    $pdo->commit();
     out(['ok' => true, 'id' => $id]);
   }
   case 'rival_kw_del': {
     requireOwner();
     $pdo = db(); rvTables($pdo);
     $id = (string)($in['id'] ?? '');
+    $pdo->beginTransaction();
     $pdo->prepare('DELETE FROM rv_scan WHERE kw_id = ?')->execute([$id]);
     $pdo->prepare('DELETE FROM rv_vol WHERE kw_id = ?')->execute([$id]);
     $pdo->prepare('DELETE FROM rv_kw WHERE id = ?')->execute([$id]);
     $pdo->prepare("UPDATE rv_kw SET up = '' WHERE up = ?")->execute([$id]);   // con đứng riêng
+    $pdo->commit();
     out(['ok' => true]);
   }
   case 'rival_scan_del': {
     requireOwner();
     $pdo = db(); rvTables($pdo);
+    $pdo->beginTransaction();
     $pdo->prepare('DELETE FROM rv_scan WHERE kw_id = ? AND date = ? AND src = ?')
         ->execute([(string)($in['kw_id'] ?? ''), (string)($in['date'] ?? ''), (string)($in['src'] ?? 'metric')]);
     $pdo->prepare('DELETE FROM rv_vol WHERE kw_id = ? AND date = ?')
         ->execute([(string)($in['kw_id'] ?? ''), (string)($in['date'] ?? '')]);
+    $pdo->commit();
     out(['ok' => true]);
   }
   case 'rival_mine': {
@@ -707,7 +739,8 @@ switch ($action) {
   case 'chat_act': {
     requirePerm('chat');
     $u = currentUser();
-    $r = chatAct((string)($in['conv'] ?? ''), (string)($in['act'] ?? ''), (string)($in['text'] ?? ''), (string)($u['name'] ?? ''));
+    $r = chatAct((string)($in['conv'] ?? ''), (string)($in['act'] ?? ''), (string)($in['text'] ?? ''), (string)($u['name'] ?? ''),
+                 isset($in['tk']) ? (int)$in['tk'] : null);
     if (isset($r['error'])) fail($r['error']);
     out(['ok' => true] + chatList());
   }
@@ -814,8 +847,7 @@ switch ($action) {
   case 'tg_get': {
     requireOwner();
     $c = tgConfig();
-    $key = kvGet('cron_key', '');
-    if (!$key) { $key = bin2hex(random_bytes(16)); kvSet('cron_key', $key); }
+    $key = kvBiMat('cron_key', 16);
     $tasks = kvGet('reminders', []) ?: [];
     $byFeed = array_fill_keys(TG_FEEDS, 0);
     foreach ($tasks as $t) {
@@ -840,6 +872,7 @@ switch ($action) {
 
   case 'tg_save': {
     requireOwner();
+    db()->beginTransaction();
     $c = tgConfig();
     $tok = trim((string)($in['token'] ?? ''));
     /* để trống nghĩa là giữ mã cũ — vì màn hình không bao giờ nhìn thấy mã cũ */
@@ -883,6 +916,7 @@ switch ($action) {
       foreach ($changedHours as $f) unset($last[$f]);
       kvSet('tg_last', (object)$last);
     }
+    db()->commit();
     out(['ok' => true, 'rescheduled' => $changedHours]);
   }
 
@@ -941,8 +975,7 @@ switch ($action) {
     }
     if (!isHttps())
       fail('Telegram chỉ gọi ngược được qua https. Bật SSL cho tên miền rồi thử lại.');
-    $secret = (string)(kvGet('tg_secret', '') ?: '');
-    if ($secret === '') { $secret = bin2hex(random_bytes(24)); kvSet('tg_secret', $secret); }
+    $secret = kvBiMat('tg_secret', 24);
     $url = apiBase() . '/tg.php';
     [$ok, $msg] = tgApi($c['token'], 'setWebhook', [
       'url' => $url, 'secret_token' => $secret,
@@ -966,12 +999,14 @@ switch ($action) {
     $tasks = $in['tasks'] ?? null;
     if (!is_array($tasks)) fail('Thiếu danh sách tasks');
     if (count($tasks) > 500) $tasks = array_slice($tasks, 0, 500);
+    db()->beginTransaction();
     kvSet('reminders', array_values($tasks));
     kvSet('reminders_at', gmdate('c'));
     /* Danh bạ sản phẩm để bot khớp tên bạn nhắn. Cùng lý lẽ với danh sách
        nhắc: app soạn sẵn, PHP chỉ so chuỗi. */
     if (is_array($in['products'] ?? null))
       kvSet('products', array_slice(array_values($in['products']), 0, 300));
+    db()->commit();
     out(['ok' => true, 'tasks' => count($tasks)]);
   }
 

@@ -271,4 +271,4 @@ const Chart = (() => {
 })();
 window.Chart = Chart;
 
-;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "9507aea2"]);
+;(window.__KH_BUILD = window.__KH_BUILD || []).push(["js/charts.js", "a148cfb8"]);
