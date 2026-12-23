@@ -124,12 +124,51 @@ class KhStmt extends PDOStatement {
   public function fetchColumn(...$a) { $r = parent::fetchColumn(...$a); $this->closeCursor(); return $r; }
 }
 class KhPdo extends PDO {
+  private $dang = false;
+  public $sau = [];            // việc để dành tới lúc nhả sổ, xem nhaSoRoi()
   #[\ReturnTypeWillChange]
-  public function beginTransaction() { $this->exec('BEGIN IMMEDIATE'); return true; }
+  public function beginTransaction() { $this->exec('BEGIN IMMEDIATE'); $this->dang = true; return true; }
   #[\ReturnTypeWillChange]
-  public function commit() { $this->exec('COMMIT'); return true; }
+  public function commit() { $this->exec('COMMIT'); $this->dang = false; return true; }
   #[\ReturnTypeWillChange]
-  public function rollBack() { try { $this->exec('ROLLBACK'); } catch (Throwable $e) { /* SQLite đã tự huỷ rồi */ } return true; }
+  public function rollBack() {
+    if ($this->dang) { $this->dang = false; try { $this->exec('ROLLBACK'); } catch (Throwable $e) { /* SQLite đã tự huỷ rồi */ } }
+    return true;
+  }
+  #[\ReturnTypeWillChange]
+  public function inTransaction() { return $this->dang; }
+}
+/* Giữ sổ trong lúc làm $viec (23/12/2026). Việc nào ĐỌC để quyết định rồi mới GHI (ai được
+   phép, khách này trả lời chưa, danh sách đang có gì…) thì phải giữ sổ TRƯỚC câu đọc. Không
+   giữ thì nơi khác ghi xen được vào giữa, không báo lỗi gì mà một bên mất trắng: hai người
+   cùng bấm Gửi là khách nhận hai tin, chủ vừa thu hồi một máy thì bot báo về đúng lúc đó làm
+   nó có quyền lại. Ai tới sau thì đợi, tối đa 8 giây.
+   Trong này đừng băm mật khẩu hay gọi mạng (cả Hub phải đứng đợi), và đừng gọi out(): nó dừng
+   chương trình trước khi sổ kịp lưu, mà app thì được báo là xong. */
+function giuSo(callable $viec) {
+  $p = db();
+  if ($p->inTransaction()) return $viec();
+  $p->beginTransaction();
+  try { $r = $viec(); $p->commit(); }
+  catch (Throwable $e) { $p->rollBack(); $p->sau = []; throw $e; }
+  while ($p->sau) array_shift($p->sau)();
+  return $r;
+}
+/* Việc phải chờ mạng (gửi Telegram): đang giữ sổ thì để dành, nhả sổ xong mới làm. */
+function nhaSoRoi(callable $viec): void {
+  if (db()->inTransaction()) db()->sau[] = $viec; else $viec();
+}
+/* Giờ đóng cho bản ghi máy chủ sắp đè lên: luôn MỚI HƠN giờ của bản đang có ($cu). App chỉ
+   nhận bản có giờ mới hơn bản nó giữ, mà đồng hồ máy của ai đó có khi chạy nhanh hơn máy chủ:
+   đóng giờ máy chủ vào thì ra một bản "cũ hơn", app lặng lẽ bỏ qua. Cộng số lẻ ngẫu nhiên chứ
+   không cộng đúng 1: hai nơi cùng sửa từ một bản mà trùng giờ thì mỗi máy giữ một nội dung. */
+function isoSau(string $cu): string {
+  $nay = revIso();
+  if ($cu < $nay) return $nay;
+  $t = strtotime($cu);
+  if ($t === false) return $nay;
+  $ms = (int)substr($cu, 20, 3) + mt_rand(1, 999);
+  return gmdate('Y-m-d\TH:i:s', $t + intdiv($ms, 1000)) . sprintf('.%03dZ', $ms % 1000);
 }
 /* Mã bản dựng đang nằm trên máy chủ, đọc ngay từ index.html cạnh api/ (build.js gắn ?v=…).
    Trả kèm mỗi lượt đồng bộ để tab mở sẵn từ hôm trước biết mình đang chạy bản cũ.
@@ -386,6 +425,17 @@ function kvSet(string $k, $v): void {
       ->execute([$k, json_encode($v, JSON_UNESCAPED_UNICODE)]);
 }
 
+/* Khoá bí mật máy chủ tự sinh một lần rồi dùng mãi (khoá cron, chuỗi webhook) */
+function kvBiMat(string $k, int $byte): string {
+  $v = (string)(kvGet($k, '') ?: '');
+  if ($v !== '') return $v;
+  return giuSo(function () use ($k, $byte) {
+    $v = (string)(kvGet($k, '') ?: '');
+    if ($v === '') { $v = bin2hex(random_bytes($byte)); kvSet($k, $v); }
+    return $v;
+  });
+}
+
 function isHttps(): bool {
   return (($_SERVER['HTTPS'] ?? '') !== '' && ($_SERVER['HTTPS'] ?? '') !== 'off')
       || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
@@ -585,7 +635,7 @@ function tgFindProduct(string $q): array {
 /* Tạo bản ghi mới trong bảng items. Dùng khi bot ghi một kỳ số liệu. */
 function itemNew(string $kind, array $data): string {
   $id = base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
-  $at = gmdate('Y-m-d\TH:i:s.v\Z');
+  $at = revIso();
   $data['id'] = $id;
   $data['updatedAt'] = $at;
   $data['deleted'] = false;
@@ -617,10 +667,20 @@ function itemGet(string $kind, string $id): ?array {
   $d = json_decode($r['data'], true);
   return is_array($d) ? $d : null;
 }
+/* Giờ của bản đang có, '' nếu chưa có — để isoSau() đóng giờ đi sau nó */
+function itemLuc(string $kind, string $id): string {
+  $st = db()->prepare('SELECT updated_at FROM items WHERE kind = ? AND item_id = ?');
+  $st->execute([$kind, $id]);
+  return (string)($st->fetchColumn() ?: '');
+}
 /* Ghi lại kèm mốc thời gian mới. Mốc mới hơn nên lần đồng bộ sau app sẽ
-   kéo bản này về và ghi đè bản cũ trên máy — đúng luật "ai mới hơn thì thắng". */
+   kéo bản này về và ghi đè bản cũ trên máy — đúng luật "ai mới hơn thì thắng".
+   Ghi đè CẢ bản ghi, nên bản cầm trong tay phải đúng là bản đang có: itemGet() và
+   itemPut() luôn đi chung một giuSo(). Quên thì báo ngay ở đây, chứ để lọt là mất
+   chữ người khác vừa sửa mà không ai biết. */
 function itemPut(string $kind, string $id, array $data): string {
-  $at = gmdate('Y-m-d\TH:i:s.v\Z');
+  if (!db()->inTransaction()) throw new LogicException('itemPut() phải nằm trong giuSo()');
+  $at = isoSau(itemLuc($kind, $id));
   $data['id'] = $id;
   $data['updatedAt'] = $at;
   db()->prepare('UPDATE items SET data = ?, updated_at = ? WHERE kind = ? AND item_id = ?')
@@ -630,14 +690,30 @@ function itemPut(string $kind, string $id, array $data): string {
 /* Áp một nhóm ô vào bản ghi. '$today' là chỗ duy nhất máy chủ được tự điền,
    vì app không biết trước bạn sẽ bấm nút vào ngày nào. */
 function itemApply(array $ref, array $set, string $todayYmd): array {
-  $kind = (string)($ref['kind'] ?? '');
-  $id   = (string)($ref['id'] ?? '');
-  if ($kind === '' || $id === '') return [false, 'Việc này không gắn với bản ghi nào.'];
-  $d = itemGet($kind, $id);
-  if ($d === null) return [false, 'Bản ghi đã bị xoá trên máy chủ.'];
-  foreach ($set as $path => $v) pathSet($d, (string)$path, $v === '$today' ? $todayYmd : $v);
-  itemPut($kind, $id, $d);
-  return [true, 'ok'];
+  return giuSo(function () use ($ref, $set, $todayYmd) {
+    $kind = (string)($ref['kind'] ?? '');
+    $id   = (string)($ref['id'] ?? '');
+    if ($kind === '' || $id === '') return [false, 'Việc này không gắn với bản ghi nào.'];
+    $d = itemGet($kind, $id);
+    if ($d === null) return [false, 'Bản ghi đã bị xoá trên máy chủ.'];
+    foreach ($set as $path => $v) pathSet($d, (string)$path, $v === '$today' ? $todayYmd : $v);
+    itemPut($kind, $id, $d);
+    return [true, 'ok'];
+  });
+}
+
+/* Sửa MỘT việc trong danh sách nhắc: $sua nhận việc đó, trả bản mới (null = rút khỏi danh
+   sách). Đọc lại danh sách ngay lúc đã giữ sổ: app có thể vừa đẩy danh sách mới lên, hoặc
+   một nút khác vừa rút một việc khác. */
+function nhacSua(string $id, callable $sua): void {
+  giuSo(function () use ($id, $sua) {
+    $ds = [];
+    foreach (kvGet('reminders', []) ?: [] as $t) {
+      if ((string)($t['id'] ?? '') === $id) $t = $sua($t);
+      if ($t !== null) $ds[] = $t;
+    }
+    kvSet('reminders', $ds);
+  });
 }
 
 /* ============================================================
@@ -661,34 +737,43 @@ function ingestDevs(): array {
    cũng không làm phình bảng. */
 function ingestDevice(string $tok, string $label): array {
   $h = hash('sha256', $tok);
-  $devs = ingestDevs();
-  foreach ($devs as $id => $d) {
-    if (($d['hash'] ?? '') !== $h) continue;
-    if (!empty($d['ok'])) return ['ok', (string)$id];
-    return [!empty($d['off']) ? 'off' : 'pending', (string)$id];
-  }
-  $cho = array_filter($devs, fn($d) => empty($d['ok']) && empty($d['off']));
-  if (count($cho) >= ING_MAX_PENDING) {
-    uasort($cho, fn($a, $b) => strcmp((string)$a['firstAt'], (string)$b['firstAt']));
-    unset($devs[array_key_first($cho)]);
-  }
-  $id = 'dv' . bin2hex(random_bytes(4));
-  $devs[$id] = ['hash' => $h, 'label' => mb_substr(trim($label) ?: 'Không tên', 0, 80),
-                'ok' => false, 'off' => false, 'firstAt' => gmdate('c'), 'lastAt' => gmdate('c'),
-                'ip' => (string)($_SERVER['REMOTE_ADDR'] ?? ''), 'last' => null];
-  kvSet('ingest_devs', $devs);
-  return ['pending', $id];
+  $tim = function (array $devs) use ($h): ?array {
+    foreach ($devs as $id => $d) {
+      if (($d['hash'] ?? '') !== $h) continue;
+      if (!empty($d['ok'])) return ['ok', (string)$id];
+      return [!empty($d['off']) ? 'off' : 'pending', (string)$id];
+    }
+    return null;
+  };
+  /* Máy quen thì chỉ đọc. Máy lạ mới phải ghi vào danh sách, nên giữ sổ rồi tìm lại */
+  return $tim(ingestDevs()) ?? giuSo(function () use ($tim, $h, $label) {
+    $devs = ingestDevs();
+    if ($co = $tim($devs)) return $co;
+    $cho = array_filter($devs, fn($d) => empty($d['ok']) && empty($d['off']));
+    if (count($cho) >= ING_MAX_PENDING) {
+      uasort($cho, fn($a, $b) => strcmp((string)$a['firstAt'], (string)$b['firstAt']));
+      unset($devs[array_key_first($cho)]);
+    }
+    $id = 'dv' . bin2hex(random_bytes(4));
+    $devs[$id] = ['hash' => $h, 'label' => mb_substr(trim($label) ?: 'Không tên', 0, 80),
+                  'ok' => false, 'off' => false, 'firstAt' => gmdate('c'), 'lastAt' => gmdate('c'),
+                  'ip' => (string)($_SERVER['REMOTE_ADDR'] ?? ''), 'last' => null];
+    kvSet('ingest_devs', $devs);
+    return ['pending', $id];
+  });
 }
 function ingestTouch(string $id, array $r): void {
-  $devs = ingestDevs();
-  if (!isset($devs[$id])) return;
-  $devs[$id]['lastAt'] = gmdate('c');
-  $devs[$id]['last'] = ['rows' => $r['rows'], 'shops' => $r['shops'],
-                        'dates' => $r['dates'], 'adcamps' => $r['adcamps'], 'addays' => $r['addays']];
-  /* "Đã gửi lịch sử" tính RIÊNG từng thiết bị: một máy khác nạp file cũ
-     không được làm tác vụ tưởng Hub đã có đủ lịch sử của nó. */
-  if (($r['span'] ?? 0) >= 28) $devs[$id]['full'] = gmdate('c');
-  kvSet('ingest_devs', $devs);
+  giuSo(function () use ($id, $r) {
+    $devs = ingestDevs();
+    if (!isset($devs[$id])) return;
+    $devs[$id]['lastAt'] = gmdate('c');
+    $devs[$id]['last'] = ['rows' => $r['rows'], 'shops' => $r['shops'],
+                          'dates' => $r['dates'], 'adcamps' => $r['adcamps'], 'addays' => $r['addays']];
+    /* "Đã gửi lịch sử" tính RIÊNG từng thiết bị: một máy khác nạp file cũ
+       không được làm tác vụ tưởng Hub đã có đủ lịch sử của nó. */
+    if (($r['span'] ?? 0) >= 28) $devs[$id]['full'] = gmdate('c');
+    kvSet('ingest_devs', $devs);
+  });
 }
 function ingestNeedFull(string $id): bool {
   return empty(ingestDevs()[$id]['full']);
@@ -742,7 +827,7 @@ function ingKey(string $sku, string $name): string {
   return ($sku !== '' ? 's:' . $sku . '|' : '') . 'n:' . mb_strtolower(trim($name), 'UTF-8');
 }
 function ingItemSave(string $kind, string $id, array $data, bool $co): void {
-  $at = gmdate('Y-m-d\TH:i:s.v\Z');
+  $at = isoSau($co ? itemLuc($kind, $id) : '');
   $data['id'] = $id; $data['updatedAt'] = $at; $data['deleted'] = false; $data['by'] = 'auto';
   $j = json_encode($data, JSON_UNESCAPED_UNICODE);
   if ($co) db()->prepare('UPDATE items SET data = ?, updated_at = ?, deleted = 0 WHERE kind = ? AND item_id = ?')
@@ -759,6 +844,19 @@ function ingItems(string $kind): array {
     if (is_array($d)) { $d['id'] = (string)$r['item_id']; $out[] = $d; }
   }
   return $out;
+}
+
+/* Mã gian hàng theo tên, chưa có thì tạo. Tìm và tạo trong một lần giữ sổ: tác vụ sáng và
+   bot cùng gửi số của một gian hàng mới thì vẫn chỉ ra một gian hàng. */
+function ingShopId(string $ten, string $ghiChu): string {
+  return giuSo(function () use ($ten, $ghiChu) {
+    $k = mb_strtolower(trim($ten), 'UTF-8');
+    foreach (ingItems('shops') as $s)
+      if (mb_strtolower(trim((string)($s['name'] ?? '')), 'UTF-8') === $k) return (string)$s['id'];
+    $id = 'sh' . base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
+    ingItemSave('shops', $id, ['name' => trim($ten), 'code' => '', 'note' => $ghiChu, 'archived' => false], false);
+    return $id;
+  });
 }
 
 /* Kho thô của số liệu quảng cáo. Tạo nếu chưa có, và thêm các cột ra đời sau
@@ -847,24 +945,9 @@ function adIngest(string $histCsv, string $campCsv): array {
   $pdo->commit();
 
   /* ---- gian hàng: khớp theo tên, chưa có thì tạo ---- */
-  $shops = ingItems('shops');
   $shopId = [];
-  foreach (array_keys($dung) as $ten) {
-    $k = mb_strtolower($ten, 'UTF-8');
-    $co = null;
-    foreach ($shops as $s) if (mb_strtolower(trim((string)($s['name'] ?? '')), 'UTF-8') === $k) { $co = $s; break; }
-    if (!$co) {
-      $id = 'sh' . base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
-      $co = ['id' => $id, 'name' => $ten, 'code' => '', 'note' => 'tự tạo khi nhận số liệu quảng cáo tự động',
-             'archived' => false];
-      ingItemSave('shops', $id, $co, false);
-      $shops[] = $co;
-    }
-    $shopId[$ten] = (string)$co['id'];
-  }
+  foreach (array_keys($dung) as $ten) $shopId[$ten] = ingShopId((string)$ten, 'tự tạo khi nhận số liệu quảng cáo tự động');
 
-  $camps = ingItems('adcamps');
-  $days  = ingItems('addays');
   $metaQ = $pdo->prepare('SELECT * FROM ad_meta WHERE shop = ?');
   $nCamp = 0; $nDay = 0; $thangs = [];
 
@@ -872,6 +955,10 @@ function adIngest(string $histCsv, string $campCsv): array {
      máy chủ, còn gộp hết vào một thì máy khác phải đợi lâu mới lưu được. */
   foreach ($dung as $ten => $dates) {
     $pdo->beginTransaction();
+    /* đọc bản đang có SAU khi giữ sổ: có người vừa sửa hay vừa nạp file tay xong thì phần
+       họ thêm vẫn còn, mà cũng không đẻ thêm bản thứ hai của cùng một ngày */
+    $camps = ingItems('adcamps');
+    $days  = ingItems('addays');
     $sid = $shopId[$ten];
     $metaQ->execute([$ten]);
     $M = [];
@@ -952,11 +1039,10 @@ function adIngest(string $histCsv, string $campCsv): array {
 
   /* Dọn dòng ngày tự động quá 45 ngày — app chỉ dọn lúc có người nạp file
      tay, mà giờ không ai nạp tay nữa thì kho ngày cứ phình mãi. */
-  $at = gmdate('Y-m-d\TH:i:s.v\Z');
   $don = $pdo->prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?');
   $pdo->beginTransaction();
-  foreach ($days as $c) if (($c['src'] ?? '') === 'auto' && ($c['date'] ?? '') !== '' && $c['date'] < $giuTu)
-    $don->execute([$at, 'addays', (string)$c['id']]);
+  foreach (ingItems('addays') as $c) if (($c['src'] ?? '') === 'auto' && ($c['date'] ?? '') !== '' && $c['date'] < $giuTu)
+    $don->execute([isoSau(itemLuc('addays', (string)$c['id'])), 'addays', (string)$c['id']]);
   $pdo->commit();
 
   $soNgay = 0;
@@ -1056,23 +1142,25 @@ function adMocs(): array {
 function adMocSet(array $in, string $by): array {
   $key = mb_substr(trim((string)($in['key'] ?? '')), 0, 170, 'UTF-8');
   if ($key === '' || strpos($key, '|') === false) return ['error' => 'Thiếu chiến dịch.'];
-  $all = adMocs();
-  $ds = is_array($all[$key] ?? null) ? $all[$key] : [];
-  $xoa = trim((string)($in['del'] ?? ''));
-  if ($xoa !== '') $ds = array_values(array_filter($ds, fn($x) => (string)($x['id'] ?? '') !== $xoa));
-  else {
-    $date = (string)($in['date'] ?? '');
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return ['error' => 'Ngày không hợp lệ.'];
-    $note = mb_substr(trim((string)($in['note'] ?? '')), 0, 160, 'UTF-8');
-    if ($note === '') return ['error' => 'Ghi ngắn đã sửa gì (vd. Đổi ảnh bìa).'];
-    $ds[] = ['id' => bin2hex(random_bytes(5)), 'date' => $date, 'note' => $note, 'by' => mb_substr($by, 0, 60, 'UTF-8'),
-             'at' => gmdate('Y-m-d\TH:i:s\Z')];
-    usort($ds, fn($a, $b) => strcmp((string)$a['date'], (string)$b['date']));
-    $ds = array_slice($ds, -20);
-  }
-  if ($ds) $all[$key] = $ds; else unset($all[$key]);
-  kvSet('ad_moc', $all);
-  return ['moc' => (object)$all];
+  return giuSo(function () use ($in, $by, $key) {
+    $all = adMocs();
+    $ds = is_array($all[$key] ?? null) ? $all[$key] : [];
+    $xoa = trim((string)($in['del'] ?? ''));
+    if ($xoa !== '') $ds = array_values(array_filter($ds, fn($x) => (string)($x['id'] ?? '') !== $xoa));
+    else {
+      $date = (string)($in['date'] ?? '');
+      if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return ['error' => 'Ngày không hợp lệ.'];
+      $note = mb_substr(trim((string)($in['note'] ?? '')), 0, 160, 'UTF-8');
+      if ($note === '') return ['error' => 'Ghi ngắn đã sửa gì (vd. Đổi ảnh bìa).'];
+      $ds[] = ['id' => bin2hex(random_bytes(5)), 'date' => $date, 'note' => $note, 'by' => mb_substr($by, 0, 60, 'UTF-8'),
+               'at' => gmdate('Y-m-d\TH:i:s\Z')];
+      usort($ds, fn($a, $b) => strcmp((string)$a['date'], (string)$b['date']));
+      $ds = array_slice($ds, -20);
+    }
+    if ($ds) $all[$key] = $ds; else unset($all[$key]);
+    kvSet('ad_moc', $all);
+    return ['moc' => (object)$all];
+  });
 }
 
 /* ============================================================
@@ -1197,9 +1285,12 @@ function adTgMute(string $id): bool {
     if ($x['id'] !== $id) continue;
     $tz = new DateTimeZone(KH_TZ);
     $cu = (new DateTime('now', $tz))->modify('-60 days')->format('Y-m-d');
-    $im = array_filter(kvGet('ad_tg_mute', []) ?: [], fn($v) => is_array($v) && (string)($v['at'] ?? '') >= $cu);
-    $im[$id] = ['tg' => $x['tg'], 'at' => (new DateTime('now', $tz))->format('Y-m-d')];
-    kvSet('ad_tg_mute', (object)$im);
+    $nay = (new DateTime('now', $tz))->format('Y-m-d');
+    giuSo(function () use ($id, $x, $cu, $nay) {
+      $im = array_filter(kvGet('ad_tg_mute', []) ?: [], fn($v) => is_array($v) && (string)($v['at'] ?? '') >= $cu);
+      $im[$id] = ['tg' => $x['tg'], 'at' => $nay];
+      kvSet('ad_tg_mute', (object)$im);
+    });
     return true;
   }
   return false;
@@ -1456,56 +1547,60 @@ function rvExtra(array $in): ?array {
 /* Ghi một bản chụp. Trả ['ok'=>true,…] hoặc ['error'=>…]. */
 function rvScanSave(array $in): array {
   $pdo = db(); rvTables($pdo);
-  [$kw, $loi] = rvKwCheck($pdo, $in);
-  if (!$kw) return ['error' => $loi];
-  $items = [];
-  foreach ((array)($in['products'] ?? []) as $p) {
-    $x = is_array($p) ? rvItem($p) : null;
-    if ($x) $items[$x['id']] = $x;
-  }
-  if (!$items) return ['error' => 'Không có sản phẩm nào trong kết quả.'];
-  $items = array_values($items);
-  usort($items, fn($a, $b) => $b['r'] <=> $a['r']);
-  $items = array_slice($items, 0, RV_TOP);
-  $date = rvNgayQuet($in);
-  $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
-  $extra = rvExtra($in);
-  /* Gửi lại cùng ngày mà không kèm phần thị trường thì giữ phần đã có */
-  $pdo->prepare('INSERT INTO rv_scan (kw_id, date, src, d_from, d_to, at, data, extra) VALUES (?,?,?,?,?,?,?,?)
-      ON CONFLICT(kw_id, date, src) DO UPDATE SET d_from=COALESCE(NULLIF(excluded.d_from, \'\'), rv_scan.d_from),
-      d_to=COALESCE(NULLIF(excluded.d_to, \'\'), rv_scan.d_to),
-      at=excluded.at, data=excluded.data, extra=COALESCE(excluded.extra, rv_scan.extra)')
-      ->execute([(string)$kw['id'], $date, 'metric', $tu, $den, gmdate('c'),
-                 json_encode($items, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                 $extra ? json_encode($extra, JSON_UNESCAPED_UNICODE) : null]);
-  return ['ok' => true, 'kw' => (string)$kw['kw'], 'kw_id' => (string)$kw['id'], 'date' => $date, 'from' => $tu, 'to' => $den,
-          'n' => count($items), 'top' => $items[0]['shop'] . ' — ' . mb_substr($items[0]['n'], 0, 50, 'UTF-8'),
-          'market' => $extra ? $extra['market']['r'] : null, 'price' => $extra ? count($extra['price']) : 0];
+  return giuSo(function () use ($pdo, $in) {
+    [$kw, $loi] = rvKwCheck($pdo, $in);
+    if (!$kw) return ['error' => $loi];
+    $items = [];
+    foreach ((array)($in['products'] ?? []) as $p) {
+      $x = is_array($p) ? rvItem($p) : null;
+      if ($x) $items[$x['id']] = $x;
+    }
+    if (!$items) return ['error' => 'Không có sản phẩm nào trong kết quả.'];
+    $items = array_values($items);
+    usort($items, fn($a, $b) => $b['r'] <=> $a['r']);
+    $items = array_slice($items, 0, RV_TOP);
+    $date = rvNgayQuet($in);
+    $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
+    $extra = rvExtra($in);
+    /* Gửi lại cùng ngày mà không kèm phần thị trường thì giữ phần đã có */
+    $pdo->prepare('INSERT INTO rv_scan (kw_id, date, src, d_from, d_to, at, data, extra) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(kw_id, date, src) DO UPDATE SET d_from=COALESCE(NULLIF(excluded.d_from, \'\'), rv_scan.d_from),
+        d_to=COALESCE(NULLIF(excluded.d_to, \'\'), rv_scan.d_to),
+        at=excluded.at, data=excluded.data, extra=COALESCE(excluded.extra, rv_scan.extra)')
+        ->execute([(string)$kw['id'], $date, 'metric', $tu, $den, gmdate('c'),
+                   json_encode($items, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                   $extra ? json_encode($extra, JSON_UNESCAPED_UNICODE) : null]);
+    return ['ok' => true, 'kw' => (string)$kw['kw'], 'kw_id' => (string)$kw['id'], 'date' => $date, 'from' => $tu, 'to' => $den,
+            'n' => count($items), 'top' => $items[0]['shop'] . ' — ' . mb_substr($items[0]['n'], 0, 50, 'UTF-8'),
+            'market' => $extra ? $extra['market']['r'] : null, 'price' => $extra ? count($extra['price']) : 0];
+  });
 }
 /* Ghi lượt tìm kiếm của từ khoá (trang "Phân tích từ khoá" của Metric).
    Metric trả cả chùm từ khoá liên quan; dòng trùng đúng từ khoá là `vol`,
    15 dòng còn lại nhiều lượt tìm nhất giữ làm gợi ý. */
 function rvVolSave(array $in): array {
   $pdo = db(); rvTables($pdo);
-  [$kw, $loi] = rvKwCheck($pdo, $in);
-  if (!$kw) return ['error' => $loi];
-  $vol = null; $rel = [];
-  foreach ((array)($in['keywords'] ?? []) as $k) {
-    if (!is_array($k)) continue;
-    $ten = trim((string)($k['keyword'] ?? '')); $v = (int)round((float)($k['search_volume'] ?? 0));
-    if ($ten === '') continue;
-    if (rvNorm($ten) === rvNorm((string)$kw['kw'])) $vol = $v; else $rel[] = ['k' => $ten, 'v' => $v];
-  }
-  if ($vol === null && !$rel) return ['error' => 'Không có từ khoá nào trong kết quả.'];
-  usort($rel, fn($a, $b) => $b['v'] <=> $a['v']);
-  $rel = array_slice($rel, 0, 15);
-  $date = rvNgayQuet($in);
-  $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
-  $pdo->prepare('INSERT INTO rv_vol (kw_id, date, d_from, d_to, vol, at, rel) VALUES (?,?,?,?,?,?,?)
-      ON CONFLICT(kw_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, vol=excluded.vol,
-      at=excluded.at, rel=excluded.rel')
-      ->execute([(string)$kw['id'], $date, $tu, $den, $vol, gmdate('c'), json_encode($rel, JSON_UNESCAPED_UNICODE)]);
-  return ['ok' => true, 'kw' => (string)$kw['kw'], 'kw_id' => (string)$kw['id'], 'date' => $date, 'vol' => $vol, 'rel' => count($rel)];
+  return giuSo(function () use ($pdo, $in) {
+    [$kw, $loi] = rvKwCheck($pdo, $in);
+    if (!$kw) return ['error' => $loi];
+    $vol = null; $rel = [];
+    foreach ((array)($in['keywords'] ?? []) as $k) {
+      if (!is_array($k)) continue;
+      $ten = trim((string)($k['keyword'] ?? '')); $v = (int)round((float)($k['search_volume'] ?? 0));
+      if ($ten === '') continue;
+      if (rvNorm($ten) === rvNorm((string)$kw['kw'])) $vol = $v; else $rel[] = ['k' => $ten, 'v' => $v];
+    }
+    if ($vol === null && !$rel) return ['error' => 'Không có từ khoá nào trong kết quả.'];
+    usort($rel, fn($a, $b) => $b['v'] <=> $a['v']);
+    $rel = array_slice($rel, 0, 15);
+    $date = rvNgayQuet($in);
+    $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
+    $pdo->prepare('INSERT INTO rv_vol (kw_id, date, d_from, d_to, vol, at, rel) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(kw_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, vol=excluded.vol,
+        at=excluded.at, rel=excluded.rel')
+        ->execute([(string)$kw['id'], $date, $tu, $den, $vol, gmdate('c'), json_encode($rel, JSON_UNESCAPED_UNICODE)]);
+    return ['ok' => true, 'kw' => (string)$kw['kw'], 'kw_id' => (string)$kw['id'], 'date' => $date, 'vol' => $vol, 'rel' => count($rel)];
+  });
 }
 function rvVols(string $kwId, int $max = 60): array {
   $pdo = db(); rvTables($pdo);
@@ -1618,30 +1713,32 @@ function rvDescs(array $ids): array {
 }
 function rvSpSave(array $in): array {
   $pdo = db(); rvTables($pdo);
-  $x = is_array($in['item'] ?? null) ? rvSpClean($in['item']) : null;
-  if (!$x) return ['error' => 'Gói gửi lên không có sản phẩm.'];
-  if ($x['n'] === '' || (!$x['models'] && !$x['def']['f']))
-    return ['error' => 'Sản phẩm ' . $x['id'] . ' không có tên, hoặc không có giá lẫn phân loại — trang chưa tải xong?'];
-  $date = rvNgayQuet($in);
-  /* Mô tả gần như không đổi, lại dài — giữ MỘT bản mới nhất ở rv_spdesc, khỏi
-     nhân lên theo từng bản chụp (rival_shops tải cả chục bản chụp mỗi sản phẩm).
-     Trang không có mô tả (Shopee đổi tên trường?) thì giữ nguyên bản cũ. */
-  $mt = ['dimgs' => $x['dimgs'], 'desc' => $x['desc']];
-  unset($x['dimgs'], $x['desc']);
-  $x['nd'] = count($mt['dimgs']);
-  if ($mt['dimgs'] || $mt['desc'] !== '')
-    $pdo->prepare('INSERT INTO rv_spdesc (item_id, date, at, data) VALUES (?,?,?,?)
-        ON CONFLICT(item_id) DO UPDATE SET date=excluded.date, at=excluded.at, data=excluded.data')
-        ->execute([$x['id'], $date, gmdate('c'), json_encode($mt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-  $pdo->prepare('INSERT INTO rv_sp (item_id, date, at, data) VALUES (?,?,?,?)
-      ON CONFLICT(item_id, date) DO UPDATE SET at=excluded.at, data=excluded.data')
-      ->execute([$x['id'], $date, gmdate('c'), json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-  /* Dọn bản chụp quá cũ của chính sản phẩm này — không thì bảng cứ phình mãi
-     (vài trăm sản phẩm × mỗi tuần một lần × cả các ngày sale). */
-  $pdo->prepare('DELETE FROM rv_sp WHERE item_id = ? AND date < ?')
-      ->execute([$x['id'], (new DateTime($date))->modify('-' . RV_SP_GIU . ' days')->format('Y-m-d')]);
-  return ['ok' => true, 'id' => $x['id'], 'date' => $date, 'models' => count($x['models']),
-          'lines' => count($x['lines']), 'f' => $x['def']['f'], 'nd' => $x['nd'], 'desc' => mb_strlen($mt['desc'], 'UTF-8')];
+  return giuSo(function () use ($pdo, $in) {
+    $x = is_array($in['item'] ?? null) ? rvSpClean($in['item']) : null;
+    if (!$x) return ['error' => 'Gói gửi lên không có sản phẩm.'];
+    if ($x['n'] === '' || (!$x['models'] && !$x['def']['f']))
+      return ['error' => 'Sản phẩm ' . $x['id'] . ' không có tên, hoặc không có giá lẫn phân loại — trang chưa tải xong?'];
+    $date = rvNgayQuet($in);
+    /* Mô tả gần như không đổi, lại dài — giữ MỘT bản mới nhất ở rv_spdesc, khỏi
+       nhân lên theo từng bản chụp (rival_shops tải cả chục bản chụp mỗi sản phẩm).
+       Trang không có mô tả (Shopee đổi tên trường?) thì giữ nguyên bản cũ. */
+    $mt = ['dimgs' => $x['dimgs'], 'desc' => $x['desc']];
+    unset($x['dimgs'], $x['desc']);
+    $x['nd'] = count($mt['dimgs']);
+    if ($mt['dimgs'] || $mt['desc'] !== '')
+      $pdo->prepare('INSERT INTO rv_spdesc (item_id, date, at, data) VALUES (?,?,?,?)
+          ON CONFLICT(item_id) DO UPDATE SET date=excluded.date, at=excluded.at, data=excluded.data')
+          ->execute([$x['id'], $date, gmdate('c'), json_encode($mt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+    $pdo->prepare('INSERT INTO rv_sp (item_id, date, at, data) VALUES (?,?,?,?)
+        ON CONFLICT(item_id, date) DO UPDATE SET at=excluded.at, data=excluded.data')
+        ->execute([$x['id'], $date, gmdate('c'), json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+    /* Dọn bản chụp quá cũ của chính sản phẩm này — không thì bảng cứ phình mãi
+       (vài trăm sản phẩm × mỗi tuần một lần × cả các ngày sale). */
+    $pdo->prepare('DELETE FROM rv_sp WHERE item_id = ? AND date < ?')
+        ->execute([$x['id'], (new DateTime($date))->modify('-' . RV_SP_GIU . ' days')->format('Y-m-d')]);
+    return ['ok' => true, 'id' => $x['id'], 'date' => $date, 'models' => count($x['models']),
+            'lines' => count($x['lines']), 'f' => $x['def']['f'], 'nd' => $x['nd'], 'desc' => mb_strlen($mt['desc'], 'UTF-8')];
+  });
 }
 /* Những sản phẩm tác vụ cần mở trên Shopee: RV_SP_TOP sản phẩm đứng đầu ở lần
    quét gần nhất của từng từ khoá đang bật, cộng sản phẩm của shop mình trong
@@ -1785,65 +1882,67 @@ const RV_SH_SAU_TAN = [0, 7, 14, 30];
 const RV_SH_SAU_MD = 14;
 function rvShopSave(array $in): array {
   $pdo = db(); rvTables($pdo);
-  $d = is_array($in['data'] ?? null) ? $in['data'] : [];
-  $sum = is_array($d['summary'] ?? null) ? $d['summary'] : [];
-  if (!$sum) return ['error' => 'Gói gửi lên không có gian hàng nào (thiếu summary).'];
-  $ds = fn($k) => is_array($d[$k]['data'] ?? null) ? $d[$k]['data'] : [];
-  $top = $ds('products_top_selling');
-  /* Metric đặt tên không đều: xin "products_new_products", trả "products_new_product" */
-  $moi = $ds('products_new_product') ?: $ds('products_new_products');
-  $chu = fn($v, int $n) => mb_substr(trim((string)preg_replace('/\s+/u', ' ', is_scalar($v) ? (string)$v : '')), 0, $n, 'UTF-8');
-  $so = fn($x, $k) => (int)round((float)(is_array($x) && is_numeric($x[$k] ?? null) ? $x[$k] : 0));
-  $date = rvNgayQuet($in);
-  $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
-  $ins = $pdo->prepare('INSERT INTO rv_shscan (shop_id, date, d_from, d_to, at, data) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(shop_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, at=excluded.at, data=excluded.data');
-  $insS = $pdo->prepare('INSERT INTO rv_shop (id, name, shops, created) VALUES (?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET name=excluded.name, shops=excluded.shops');
-  $xong = [];
-  foreach (array_slice($sum, 0, 60) as $g) {
-    if (!is_array($g)) continue;
-    $gid = preg_replace('/[^A-Za-z0-9_-]/', '', (string)($g['id'] ?? $g['shop_group_tag'] ?? ''));
-    if ($gid === '' || strlen($gid) > 40) continue;
-    $shops = []; $ten = [];
-    foreach (array_slice((array)($g['shops'] ?? []), 0, 10) as $x) {
-      if (!is_array($x)) continue;
-      $sid = preg_replace('/\D/', '', (string)($x['shop_platform_id'] ?? ''));
-      if ($sid === '') continue;
-      $img = (string)($x['shop_url_image'] ?? '');
-      $shops[] = ['sid' => $sid, 'n' => $chu($x['shop_name'] ?? '', 120), 'user' => $chu($x['shop_username'] ?? '', 80),
-                  'mall' => (int)($x['official_type'] ?? 0) === 1, 'img' => str_starts_with($img, 'https://') ? $img : ''];
-      $ten[$sid] = $shops[count($shops) - 1]['n'];
-    }
-    if (!$shops) continue;
-    $name = $chu($g['title'] ?? '', 120) ?: $shops[0]['n'];
-    $loc = function (array $ps) use ($ten): array {
-      $out = [];
-      foreach ($ps as $p) {
-        if (!is_array($p)) continue;
-        $sid = preg_replace('/\D/', '', (string)(explode('__', (string)($p['shop_base_id'] ?? ''))[1] ?? ''));
-        if (!isset($ten[$sid])) continue;
-        if (trim((string)($p['shop_name'] ?? '')) === '') $p['shop_name'] = $ten[$sid];
-        $x = rvItem($p);
-        if ($x) $out[$x['id']] = $x;
+  return giuSo(function () use ($pdo, $in) {
+    $d = is_array($in['data'] ?? null) ? $in['data'] : [];
+    $sum = is_array($d['summary'] ?? null) ? $d['summary'] : [];
+    if (!$sum) return ['error' => 'Gói gửi lên không có gian hàng nào (thiếu summary).'];
+    $ds = fn($k) => is_array($d[$k]['data'] ?? null) ? $d[$k]['data'] : [];
+    $top = $ds('products_top_selling');
+    /* Metric đặt tên không đều: xin "products_new_products", trả "products_new_product" */
+    $moi = $ds('products_new_product') ?: $ds('products_new_products');
+    $chu = fn($v, int $n) => mb_substr(trim((string)preg_replace('/\s+/u', ' ', is_scalar($v) ? (string)$v : '')), 0, $n, 'UTF-8');
+    $so = fn($x, $k) => (int)round((float)(is_array($x) && is_numeric($x[$k] ?? null) ? $x[$k] : 0));
+    $date = rvNgayQuet($in);
+    $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
+    $ins = $pdo->prepare('INSERT INTO rv_shscan (shop_id, date, d_from, d_to, at, data) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(shop_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, at=excluded.at, data=excluded.data');
+    $insS = $pdo->prepare('INSERT INTO rv_shop (id, name, shops, created) VALUES (?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, shops=excluded.shops');
+    $xong = [];
+    foreach (array_slice($sum, 0, 60) as $g) {
+      if (!is_array($g)) continue;
+      $gid = preg_replace('/[^A-Za-z0-9_-]/', '', (string)($g['id'] ?? $g['shop_group_tag'] ?? ''));
+      if ($gid === '' || strlen($gid) > 40) continue;
+      $shops = []; $ten = [];
+      foreach (array_slice((array)($g['shops'] ?? []), 0, 10) as $x) {
+        if (!is_array($x)) continue;
+        $sid = preg_replace('/\D/', '', (string)($x['shop_platform_id'] ?? ''));
+        if ($sid === '') continue;
+        $img = (string)($x['shop_url_image'] ?? '');
+        $shops[] = ['sid' => $sid, 'n' => $chu($x['shop_name'] ?? '', 120), 'user' => $chu($x['shop_username'] ?? '', 80),
+                    'mall' => (int)($x['official_type'] ?? 0) === 1, 'img' => str_starts_with($img, 'https://') ? $img : ''];
+        $ten[$sid] = $shops[count($shops) - 1]['n'];
       }
-      return array_values($out);
-    };
-    $t = $loc($top); usort($t, fn($a, $b) => $b['r'] <=> $a['r']);
-    $m = $loc($moi); usort($m, fn($a, $b) => strcmp($b['created'], $a['created']));
-    $wk = [];
-    foreach (array_slice((array)($g['revenue_by_time'] ?? []), 0, 16) as $w) if (is_array($w))
-      $wk[] = ['f' => rvNgay((string)($w['start_date'] ?? '')), 't' => rvNgay((string)($w['end_date'] ?? '')), 'v' => $so($w, 'value')];
-    $data = ['sum' => ['r' => $so($g, 'order_revenue_custom'), 'rp' => $so($g, 'order_revenue_custom_previous'),
-                       'o' => $so($g, 'order_count_custom'), 'op' => $so($g, 'order_count_custom_previous'),
-                       'np' => $so($g, 'total_products'), 'wk' => $wk],
-             'top' => array_slice($t, 0, RV_SH_GIU), 'new' => array_slice($m, 0, RV_SH_GIU)];
-    $insS->execute([$gid, $name, json_encode($shops, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), gmdate('c')]);
-    $ins->execute([$gid, $date, $tu, $den, gmdate('c'), json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-    $xong[] = ['id' => $gid, 'name' => $name, 'r' => $data['sum']['r'], 'top' => count($data['top']), 'new' => count($data['new'])];
-  }
-  if (!$xong) return ['error' => 'Không đọc được gian hàng nào trong gói gửi lên.'];
-  return ['ok' => true, 'date' => $date, 'from' => $tu, 'to' => $den, 'n' => count($xong), 'shops' => $xong];
+      if (!$shops) continue;
+      $name = $chu($g['title'] ?? '', 120) ?: $shops[0]['n'];
+      $loc = function (array $ps) use ($ten): array {
+        $out = [];
+        foreach ($ps as $p) {
+          if (!is_array($p)) continue;
+          $sid = preg_replace('/\D/', '', (string)(explode('__', (string)($p['shop_base_id'] ?? ''))[1] ?? ''));
+          if (!isset($ten[$sid])) continue;
+          if (trim((string)($p['shop_name'] ?? '')) === '') $p['shop_name'] = $ten[$sid];
+          $x = rvItem($p);
+          if ($x) $out[$x['id']] = $x;
+        }
+        return array_values($out);
+      };
+      $t = $loc($top); usort($t, fn($a, $b) => $b['r'] <=> $a['r']);
+      $m = $loc($moi); usort($m, fn($a, $b) => strcmp($b['created'], $a['created']));
+      $wk = [];
+      foreach (array_slice((array)($g['revenue_by_time'] ?? []), 0, 16) as $w) if (is_array($w))
+        $wk[] = ['f' => rvNgay((string)($w['start_date'] ?? '')), 't' => rvNgay((string)($w['end_date'] ?? '')), 'v' => $so($w, 'value')];
+      $data = ['sum' => ['r' => $so($g, 'order_revenue_custom'), 'rp' => $so($g, 'order_revenue_custom_previous'),
+                         'o' => $so($g, 'order_count_custom'), 'op' => $so($g, 'order_count_custom_previous'),
+                         'np' => $so($g, 'total_products'), 'wk' => $wk],
+               'top' => array_slice($t, 0, RV_SH_GIU), 'new' => array_slice($m, 0, RV_SH_GIU)];
+      $insS->execute([$gid, $name, json_encode($shops, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), gmdate('c')]);
+      $ins->execute([$gid, $date, $tu, $den, gmdate('c'), json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+      $xong[] = ['id' => $gid, 'name' => $name, 'r' => $data['sum']['r'], 'top' => count($data['top']), 'new' => count($data['new'])];
+    }
+    if (!$xong) return ['error' => 'Không đọc được gian hàng nào trong gói gửi lên.'];
+    return ['ok' => true, 'date' => $date, 'from' => $tu, 'to' => $den, 'n' => count($xong), 'shops' => $xong];
+  });
 }
 /* Mọi gian hàng kèm $max bản chụp mới nhất của từng cái (mới nhất trước), và
    $maxSau lần quét sâu mới nhất: deep = [{date, from, to, at, items, extra}] */
@@ -1884,38 +1983,40 @@ function rvShSauTan($v): int {
    trong nhóm, và chỉ giữ sản phẩm của các shop đó. */
 function rvShopDeepSave(array $in): array {
   $pdo = db(); rvTables($pdo);
-  $gid = (string)($in['shop_id'] ?? '');
-  $st = $pdo->prepare('SELECT * FROM rv_shop WHERE id = ?');
-  $st->execute([$gid]);
-  $sh = $st->fetch();
-  if (!$sh) return ['error' => 'Không thấy gian hàng này trong Hub — quét trang Theo dõi đối thủ (do:"shops") trước.'];
-  $sids = array_column(json_decode((string)$sh['shops'], true) ?: [], 'sid');
-  $qs = (array)($in['query'] ?? []);
-  $qSid = [];
-  foreach ($qs as $q) if (preg_match('~shopee\.vn/shop/(\d+)~', (string)$q, $m) || preg_match('~^\s*(\d{5,})\s*$~', (string)$q, $m)) $qSid[] = $m[1];
-  sort($qSid); $muon = $sids; sort($muon);
-  if (!$qs || count($qSid) !== count($qs) || array_diff($qSid, $muon))
-    return ['error' => 'Kết quả gửi lên là của "' . implode(', ', array_map('strval', $qs)) . '", không phải link shop của "' . $sh['name'] .
-                       '" (' . implode(', ', array_map(fn($x) => 'https://shopee.vn/shop/' . $x, $sids)) . ').'];
-  $items = [];
-  foreach ((array)($in['products'] ?? []) as $p) {
-    $x = is_array($p) ? rvItem($p) : null;
-    if ($x && in_array($x['sid'], $sids, true)) $items[$x['id']] = $x;
-  }
-  if (!$items) return ['error' => 'Không có sản phẩm nào của gian hàng này trong kết quả.'];
-  $items = array_values($items);
-  usort($items, fn($a, $b) => $b['r'] <=> $a['r']);
-  $items = array_slice($items, 0, RV_SH_SAU);
-  $date = rvNgayQuet($in);
-  $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
-  $extra = rvExtra($in);
-  $pdo->prepare('INSERT INTO rv_shdeep (shop_id, date, d_from, d_to, at, data, extra) VALUES (?,?,?,?,?,?,?)
-      ON CONFLICT(shop_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, at=excluded.at,
-      data=excluded.data, extra=COALESCE(excluded.extra, rv_shdeep.extra)')
-      ->execute([$gid, $date, $tu, $den, gmdate('c'), json_encode($items, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                 $extra ? json_encode($extra, JSON_UNESCAPED_UNICODE) : null]);
-  return ['ok' => true, 'shop_id' => $gid, 'name' => (string)$sh['name'], 'date' => $date, 'from' => $tu, 'to' => $den,
-          'n' => count($items), 'top' => mb_substr($items[0]['n'], 0, 50, 'UTF-8')];
+  return giuSo(function () use ($pdo, $in) {
+    $gid = (string)($in['shop_id'] ?? '');
+    $st = $pdo->prepare('SELECT * FROM rv_shop WHERE id = ?');
+    $st->execute([$gid]);
+    $sh = $st->fetch();
+    if (!$sh) return ['error' => 'Không thấy gian hàng này trong Hub — quét trang Theo dõi đối thủ (do:"shops") trước.'];
+    $sids = array_column(json_decode((string)$sh['shops'], true) ?: [], 'sid');
+    $qs = (array)($in['query'] ?? []);
+    $qSid = [];
+    foreach ($qs as $q) if (preg_match('~shopee\.vn/shop/(\d+)~', (string)$q, $m) || preg_match('~^\s*(\d{5,})\s*$~', (string)$q, $m)) $qSid[] = $m[1];
+    sort($qSid); $muon = $sids; sort($muon);
+    if (!$qs || count($qSid) !== count($qs) || array_diff($qSid, $muon))
+      return ['error' => 'Kết quả gửi lên là của "' . implode(', ', array_map('strval', $qs)) . '", không phải link shop của "' . $sh['name'] .
+                         '" (' . implode(', ', array_map(fn($x) => 'https://shopee.vn/shop/' . $x, $sids)) . ').'];
+    $items = [];
+    foreach ((array)($in['products'] ?? []) as $p) {
+      $x = is_array($p) ? rvItem($p) : null;
+      if ($x && in_array($x['sid'], $sids, true)) $items[$x['id']] = $x;
+    }
+    if (!$items) return ['error' => 'Không có sản phẩm nào của gian hàng này trong kết quả.'];
+    $items = array_values($items);
+    usort($items, fn($a, $b) => $b['r'] <=> $a['r']);
+    $items = array_slice($items, 0, RV_SH_SAU);
+    $date = rvNgayQuet($in);
+    $tu = rvNgay((string)($in['from'] ?? '')); $den = rvNgay((string)($in['to'] ?? ''));
+    $extra = rvExtra($in);
+    $pdo->prepare('INSERT INTO rv_shdeep (shop_id, date, d_from, d_to, at, data, extra) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(shop_id, date) DO UPDATE SET d_from=excluded.d_from, d_to=excluded.d_to, at=excluded.at,
+        data=excluded.data, extra=COALESCE(excluded.extra, rv_shdeep.extra)')
+        ->execute([$gid, $date, $tu, $den, gmdate('c'), json_encode($items, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                   $extra ? json_encode($extra, JSON_UNESCAPED_UNICODE) : null]);
+    return ['ok' => true, 'shop_id' => $gid, 'name' => (string)$sh['name'], 'date' => $date, 'from' => $tu, 'to' => $den,
+            'n' => count($items), 'top' => mb_substr($items[0]['n'], 0, 50, 'UTF-8')];
+  });
 }
 /* Tình hình quét gian hàng cho tác vụ: có mấy gian hàng, lần gần nhất, đã tới hạn chưa */
 function rvShopHan(): array {
@@ -2073,11 +2174,15 @@ function revSau(PDO $p, array $u, int $moi): void {
   $st->execute([$by, revIso(microtime(true) - 1800)]);
   $n = (int)$st->fetch()['n'];
   if ($n < REV_BAO_SO) return;
-  $k = 'rev_bao_' . $by;
-  if ((int)kvGet($k, 0) > time() - 3600) return;
-  kvSet($k, time());
-  /* 🩺 trang Hôm nay của chủ cũng báo (ttDanhSach) — Telegram chưa cài thì đây là nơi duy nhất */
-  kvSet('rev_canh', ['at' => gmdate('Y-m-d\TH:i:s\Z'), 'by' => mb_substr((string)($u['name'] ?? ''), 0, 60, 'UTF-8'), 'n' => $n]);
+  $bao = giuSo(function () use ($by, $u, $n) {
+    $k = 'rev_bao_' . $by;
+    if ((int)kvGet($k, 0) > time() - 3600) return false;
+    kvSet($k, time());
+    /* 🩺 trang Hôm nay của chủ cũng báo (ttDanhSach) — Telegram chưa cài thì đây là nơi duy nhất */
+    kvSet('rev_canh', ['at' => gmdate('Y-m-d\TH:i:s\Z'), 'by' => mb_substr((string)($u['name'] ?? ''), 0, 60, 'UTF-8'), 'n' => $n]);
+    return true;
+  });
+  if (!$bao) return;
   try {
     $c = tgConfig();
     if ($c['token'] === '') return;
@@ -2127,19 +2232,18 @@ function revUndo(array $ids, array $owner): int {
   $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
   if (!$ids) return 0;
   $in = implode(',', array_fill(0, count($ids), '?'));
-  $st = $p->prepare("SELECT * FROM items_rev WHERE id IN ($in) ORDER BY at ASC, id ASC");
-  $st->execute($ids);
-  $first = [];
-  foreach ($st->fetchAll() as $r) { $k = $r['kind'] . '|' . $r['item_id']; if (!isset($first[$k])) $first[$k] = $r; }
-  $n = 0;
-  $p->beginTransaction();
-  try {
+  return giuSo(function () use ($p, $ids, $in, $owner) {
+    $st = $p->prepare("SELECT * FROM items_rev WHERE id IN ($in) ORDER BY at ASC, id ASC");
+    $st->execute($ids);
+    $first = [];
+    foreach ($st->fetchAll() as $r) { $k = $r['kind'] . '|' . $r['item_id']; if (!isset($first[$k])) $first[$k] = $r; }
+    $n = 0;
     foreach ($first as $r) {
       $cur = $p->prepare('SELECT data, updated_at, deleted FROM items WHERE kind = ? AND item_id = ?');
       $cur->execute([$r['kind'], $r['item_id']]);
       $c = $cur->fetch();
       if ($c) revSave($p, $owner, $r['kind'], $r['item_id'], $c, 'hoantac');
-      $now = revIso();
+      $now = isoSau($c ? (string)$c['updated_at'] : '');
       $d = json_decode((string)$r['data'], true);
       if (is_array($d)) { $d['updatedAt'] = $now; $d['by'] = 'owner'; $d['deleted'] = (bool)$r['deleted']; }
       $json = json_encode($d, JSON_UNESCAPED_UNICODE);
@@ -2150,9 +2254,8 @@ function revUndo(array $ids, array $owner): int {
       $n++;
     }
     $p->prepare("UPDATE items_rev SET undone = 1 WHERE id IN ($in)")->execute($ids);
-    $p->commit();
-  } catch (Throwable $e) { $p->rollBack(); throw $e; }
-  return $n;
+    return $n;
+  });
 }
 
 /* ============================================================
@@ -2292,17 +2395,6 @@ function botCfgOut(?array $c = null): array {
 function botTxt($v, int $n = 200): string { return mb_substr(trim((string)$v), 0, $n, 'UTF-8'); }
 function botNum($v): ?float { return is_numeric($v) ? round((float)$v, 4) : null; }
 
-/* Khớp gian hàng theo tên như adIngest; chưa có thì tạo */
-function botShopId(string $ten): string {
-  $k = mb_strtolower(trim($ten), 'UTF-8');
-  foreach (ingItems('shops') as $s)
-    if (mb_strtolower(trim((string)($s['name'] ?? '')), 'UTF-8') === $k) return (string)$s['id'];
-  $id = 'sh' . base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
-  ingItemSave('shops', $id, ['name' => trim($ten), 'code' => '', 'note' => 'tự tạo khi bot ROAS gửi số',
-                             'archived' => false], false);
-  return $id;
-}
-
 /* Một bản đơn hàng đã cộng sẵn cho một tháng — cùng khuôn ShopeeOrders.parse()
    ở js/shopee.js, ghi đè bản cùng gian hàng + tháng như lúc nạp tay. */
 function botOstat(string $shop, array $r): array {
@@ -2323,12 +2415,15 @@ function botOstat(string $shop, array $r): array {
     $rec['sp'][] = ['name' => botTxt($x['name'] ?? '', 255), 'sku' => botTxt($x['sku'] ?? '', 80),
                     'units' => $int($x['units'] ?? 0), 'gmv' => $int($x['gmv'] ?? 0), 'gio' => $g];
   }
-  $sid = botShopId($shop);
-  $rec['shopId'] = $sid;
-  $co = null;
-  foreach (ingItems('orderstats') as $o) if (($o['shopId'] ?? '') === $sid && ($o['ym'] ?? '') === $ym) { $co = $o; break; }
-  $id = $co ? (string)$co['id'] : 'os' . base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
-  ingItemSave('orderstats', $id, $rec, (bool)$co);
+  $sid = giuSo(function () use ($shop, $ym, $rec) {
+    $sid = ingShopId($shop, 'tự tạo khi bot ROAS gửi số');
+    $rec['shopId'] = $sid;
+    $co = null;
+    foreach (ingItems('orderstats') as $o) if (($o['shopId'] ?? '') === $sid && ($o['ym'] ?? '') === $ym) { $co = $o; break; }
+    $id = $co ? (string)$co['id'] : 'os' . base_convert((string)time(), 10, 36) . bin2hex(random_bytes(3));
+    ingItemSave('orderstats', $id, $rec, (bool)$co);
+    return $sid;
+  });
   return ['ok' => true, 'ym' => $ym, 'shopId' => $sid];
 }
 
@@ -2343,6 +2438,7 @@ function botSave(array $in): array {
     $ins = $pdo->prepare('INSERT INTO bot_camp (shop, cid, data, at) VALUES (?,?,?,?)
         ON CONFLICT(shop, cid) DO UPDATE SET data = excluded.data, at = excluded.at');
     $n = 0; $giu = [];
+    $pdo->beginTransaction();            // thêm, sửa, bỏ bớt vào một lượt: không ai đọc phải nửa cũ nửa mới
     foreach (array_slice(is_array($in['camps'] ?? null) ? $in['camps'] : [], 0, 100) as $c) {
       $shop = botTxt($c['shop'] ?? '', 120); $cid = botTxt($c['cid'] ?? '', 40);
       if ($shop === '' || $cid === '') continue;
@@ -2381,10 +2477,12 @@ function botSave(array $in): array {
       $q = $pdo->prepare('DELETE FROM bot_camp WHERE shop = ?' . ($ids ? ' AND cid NOT IN (' . implode(',', array_fill(0, count($ids), '?')) . ')' : ''));
       $q->execute(array_merge([$sh], $ids));
     }
+    $pdo->commit();
     $r['camps'] = $n;
   } elseif ($do === 'log') {
     $ins = $pdo->prepare('INSERT INTO bot_log (at, shop, cid, data) VALUES (?,?,?,?)');
     $n = 0;
+    $pdo->beginTransaction();
     foreach (array_slice(is_array($in['entries'] ?? null) ? $in['entries'] : [], 0, 200) as $e) {
       $at = botTxt($e['at'] ?? '', 30);
       if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $at)) $at = $now;
@@ -2397,6 +2495,7 @@ function botSave(array $in): array {
       $n++;
     }
     $pdo->exec('DELETE FROM bot_log WHERE id <= (SELECT id FROM bot_log ORDER BY id DESC LIMIT 1 OFFSET ' . BOT_LOG_MAX . ')');
+    $pdo->commit();
     $r['logged'] = $n;
   } elseif ($do === 'hours') {
     $shop = botTxt($in['shop'] ?? '', 120);
@@ -2413,9 +2512,9 @@ function botSave(array $in): array {
                      (int)($x['orders'] ?? 0), (int)($x['clicks'] ?? 0)]);
       $n++;
     }
-    $pdo->commit();
     $giu = (new DateTime('now', new DateTimeZone(KH_TZ)))->modify('-' . BOT_HOUR_KEEP . ' days')->format('Y-m-d');
     $pdo->prepare('DELETE FROM bot_hour WHERE date < ?')->execute([$giu]);
+    $pdo->commit();
     $r['rows'] = $n;
   } elseif ($do === 'ads') {
     /* Mọi quảng cáo của một shop (đang chạy / tạm dừng / có chi 30 ngày) — thay cả bộ của shop đó */
@@ -2453,35 +2552,42 @@ function botSave(array $in): array {
     $loai = (string)($in['loai'] ?? '');
     if (!in_array($loai, ['dangxuat', 'hong', 'may', 'han'], true)) return ['error' => 'Loại báo động lạ.'];
     $tu = botTxt($in['tu'] ?? '', 30);
-    $a0 = kvGet('bot_alert', null);
-    $l0 = is_array($a0) ? (string)($a0['loai'] ?? '') : '';
-    $nhe = botAlertNhe($loai);
-    /* thứ tự ưu tiên: bot hỏng (dangxuat / hong ≥ 3 lượt / im) > may > han. Một lượt lỗi lẻ không đè báo động máy. */
-    if ($nhe && !empty($in['het'])) { if ($l0 === $loai) botAlertXong(true); }
-    elseif ($nhe && $l0 !== '' && $l0 !== $loai && !($loai === 'may' && $l0 === 'han')) { /* đang có báo động quan trọng hơn */ }
-    elseif ($loai === 'hong' && botAlertNhe($l0) && (int)($in['lan'] ?? 1) < 3) { /* lỗi lẻ: giữ báo động máy */ }
-    else botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
-                max(1, (int)($in['lan'] ?? 1)));
+    giuSo(function () use ($in, $loai, $tu) {
+      $a0 = kvGet('bot_alert', null);
+      $l0 = is_array($a0) ? (string)($a0['loai'] ?? '') : '';
+      $nhe = botAlertNhe($loai);
+      /* thứ tự ưu tiên: bot hỏng (dangxuat / hong ≥ 3 lượt / im) > may > han. Một lượt lỗi lẻ không đè báo động máy. */
+      if ($nhe && !empty($in['het'])) { if ($l0 === $loai) botAlertXong(true); }
+      elseif ($nhe && $l0 !== '' && $l0 !== $loai && !($loai === 'may' && $l0 === 'han')) { /* đang có báo động quan trọng hơn */ }
+      elseif ($loai === 'hong' && botAlertNhe($l0) && (int)($in['lan'] ?? 1) < 3) { /* lỗi lẻ: giữ báo động máy */ }
+      else botAlertSet($loai, botTxt($in['ly'] ?? '', 200), preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $tu) ? $tu : null,
+                  max(1, (int)($in['lan'] ?? 1)));
+    });
     $r['canh'] = true;
   } elseif ($do === 'fsale_ban') {
     /* số bán từng Flash Sale tính từ file đơn (VPS fs_ban.py) — gộp theo mã FS, giữ 300 cái mới nhất */
     $shop = botTxt($in['shop'] ?? '', 120);
     if ($shop === '' || !is_array($in['rows'] ?? null)) return ['error' => 'Thiếu gian hàng hoặc số bán.'];
-    $all = kvGet('fs_ban', []) ?: [];
-    $cu = $all[$shop] ?? [];
-    foreach ($in['rows'] as $id => $v) if (is_array($v)) $cu[(string)$id] = $v;
-    uasort($cu, fn($a, $b) => strcmp((string)($a['tu'] ?? ''), (string)($b['tu'] ?? '')));
-    $all[$shop] = array_slice($cu, -300, null, true);
-    kvSet('fs_ban', $all);
+    giuSo(function () use ($shop, $in) {
+      $all = kvGet('fs_ban', []) ?: [];
+      $cu = $all[$shop] ?? [];
+      foreach ($in['rows'] as $id => $v) if (is_array($v)) $cu[(string)$id] = $v;
+      uasort($cu, fn($a, $b) => strcmp((string)($a['tu'] ?? ''), (string)($b['tu'] ?? '')));
+      $all[$shop] = array_slice($cu, -300, null, true);
+      kvSet('fs_ban', $all);
+    });
     $r['fsban'] = count($in['rows']);
   } elseif ($do === 'fsale_ds') {
     /* danh sách Flash Sale đang có trên Shopee (VPS fs.js theo-doi, mỗi giờ) → trang ⚡ Flash Sale */
     $shop = botTxt($in['shop'] ?? '', 120);
     if ($shop === '' || !is_array($in['rows'] ?? null)) return ['error' => 'Thiếu gian hàng hoặc danh sách.'];
-    $all = kvGet('fs_ds', []) ?: [];
-    $all[$shop] = ['at' => $now, 'rows' => array_slice($in['rows'], 0, 300)];
-    kvSet('fs_ds', $all);
-    $r['fsds'] = count($all[$shop]['rows']);
+    $ds = array_slice($in['rows'], 0, 300);
+    giuSo(function () use ($shop, $ds, $now) {
+      $all = kvGet('fs_ds', []) ?: [];
+      $all[$shop] = ['at' => $now, 'rows' => $ds];
+      kvSet('fs_ds', $all);
+    });
+    $r['fsds'] = count($ds);
   } elseif ($do === 'fsale') {
     /* 10/12/2026: đề xuất Flash Sale của Shop (VPS fs/fs.js) — lưu + gửi luồng Telegram Shopee Ads, mỗi shop+ngày một lần */
     $o = botFsale($in);
@@ -2490,14 +2596,17 @@ function botSave(array $in): array {
   } elseif ($do !== 'cfg') {
     return ['error' => 'Không hiểu yêu cầu.'];
   }
-  /* lượt chạy trọn vẹn (bot gửi state không kèm cờ loi) = hết hỏng */
-  if ($do === 'state' && empty($in['loi'])) { try { botAlertXong(); } catch (Throwable $e) {} }
-
   /* okAt = lần cuối bot gửi được SỐ Shopee (state/ads). Lượt hỏng vẫn hỏi cờ (cfg) đầu lượt — nếu chỉ
      xem 'at' thì bot chết cả buổi Hub vẫn báo "đang chạy" (21/11: 11h30–17h15). */
-  $cu = kvGet('bot_seen', null);
-  $okAt = in_array($do, ['state', 'ads'], true) ? $now : (is_array($cu) ? ($cu['okAt'] ?? null) : null);
-  kvSet('bot_seen', ['at' => $now, 'ver' => botTxt($in['ver'] ?? '', 30), 'do' => $do, 'okAt' => $okAt]);
+  giuSo(function () use ($in, $do) {
+    $luc = gmdate('Y-m-d\TH:i:s\Z');
+    $cu = kvGet('bot_seen', null);
+    $okAt = in_array($do, ['state', 'ads'], true) ? $luc : (is_array($cu) ? ($cu['okAt'] ?? null) : null);
+    kvSet('bot_seen', ['at' => $luc, 'ver' => botTxt($in['ver'] ?? '', 30), 'do' => $do, 'okAt' => $okAt]);
+    /* lượt chạy trọn vẹn (bot gửi state không kèm cờ loi) = hết hỏng. Ghi chung với okAt: tách
+       ra thì ai đó mở app đúng khoảng giữa sẽ bật "bot im lặng" ngay khi bot vừa chạy lại. */
+    if ($do === 'state' && empty($in['loi'])) { try { botAlertXong(); } catch (Throwable $e) {} }
+  });
   return $r + ['cfg' => botCfgOut()];
 }
 
@@ -2511,21 +2620,29 @@ function botFsale(array $in): array {
   $ngay = (string)($in['ngay'] ?? '');
   $text = mb_substr((string)($in['text'] ?? ''), 0, 20000);
   if ($shop === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $ngay) || trim($text) === '') return ['error' => 'Thiếu gian hàng, ngày hoặc nội dung.'];
-  $all = kvGet('fs_dexuat', []) ?: [];
-  $cu = $all[$shop] ?? null;
-  $daGui = is_array($cu) && ($cu['ngay'] ?? '') === $ngay && !empty($cu['tg']) && empty($cu['tgErr']);
-  $rec = ['ngay' => $ngay, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'text' => $text,
-          'data' => is_array($in['data'] ?? null) ? $in['data'] : null,
-          'tg' => $daGui ? $cu['tg'] : null];
-  if (!$daGui) {
-    $e = '';
-    foreach (botFsaleChia($text) as $phan) { $e = botAlertTg($phan); if ($e !== '') break; }
-    $rec['tg'] = gmdate('Y-m-d\TH:i:s\Z');
-    if ($e !== '') $rec['tgErr'] = $e;
-  }
-  $all[$shop] = $rec;
-  kvSet('fs_dexuat', $all);
-  return ['fsale' => true, 'tg' => $daGui ? 'đã gửi trước' : ($rec['tgErr'] ?? 'ok')];
+  /* Ghi "đã gửi" TRƯỚC khi gửi: bot gửi lại đúng lúc tin trước còn đang đi thì lượt sau thấy
+     là đã có người gửi. Gửi hỏng mới ghi thêm tgErr, để lần sau gửi bù. */
+  $daGui = giuSo(function () use ($shop, $ngay, $text, $in) {
+    $all = kvGet('fs_dexuat', []) ?: [];
+    $cu = $all[$shop] ?? null;
+    $da = is_array($cu) && ($cu['ngay'] ?? '') === $ngay && !empty($cu['tg']) && empty($cu['tgErr']);
+    $luc = gmdate('Y-m-d\TH:i:s\Z');
+    $all[$shop] = ['ngay' => $ngay, 'at' => $luc, 'text' => $text,
+                   'data' => is_array($in['data'] ?? null) ? $in['data'] : null,
+                   'tg' => $da ? $cu['tg'] : $luc];
+    kvSet('fs_dexuat', $all);
+    return $da;
+  });
+  if ($daGui) return ['fsale' => true, 'tg' => 'đã gửi trước'];
+  $e = '';
+  foreach (botFsaleChia($text) as $phan) { $e = botAlertTg($phan); if ($e !== '') break; }
+  if ($e !== '') giuSo(function () use ($shop, $ngay, $e) {
+    $all = kvGet('fs_dexuat', []) ?: [];
+    if (($all[$shop]['ngay'] ?? '') !== $ngay) return;
+    $all[$shop]['tgErr'] = $e;
+    kvSet('fs_dexuat', $all);
+  });
+  return ['fsale' => true, 'tg' => $e !== '' ? $e : 'ok'];
 }
 /* Trang ⚡ Flash Sale: đề xuất mới nhất + danh sách đang có trên Shopee, mỗi shop */
 function fsView(): array {
@@ -2604,56 +2721,80 @@ function botAlertTg(string $text): string {
   return $ok ? '' : $m;
 }
 function botAlertNhac(): void {
-  $a = kvGet('bot_alert', null);
-  if (!botAlertChin($a)) return;
-  $tg = (string)($a['tg'] ?? '');
-  if ($tg !== '' && time() - (strtotime($tg) ?: 0) < botAlertNhacGiay($a)) return;
-  /* ghi mốc TRƯỚC khi gửi: hai máy cùng pull một lúc thì máy sau thấy mốc mới, không gửi đôi */
-  $a['tg'] = gmdate('Y-m-d\TH:i:s\Z'); $a['tgN'] = (int)($a['tgN'] ?? 0) + 1; unset($a['tgErr']);
-  kvSet('bot_alert', $a);
-  $e = botAlertTg(botAlertText($a, $a['tgN'] > 1));
-  /* gửi hỏng (mạng, Telegram chặn…) thì 10 phút sau thử lại, đừng chờ hết 2 giờ */
-  if ($e !== '') { $a['tgErr'] = $e; $a['tg'] = gmdate('Y-m-d\TH:i:s\Z', time() - botAlertNhacGiay($a) + 600); kvSet('bot_alert', $a); }
+  giuSo(function () {
+    $a = kvGet('bot_alert', null);
+    if (!botAlertChin($a)) return;
+    $tg = (string)($a['tg'] ?? '');
+    if ($tg !== '' && time() - (strtotime($tg) ?: 0) < botAlertNhacGiay($a)) return;
+    /* ghi mốc TRƯỚC khi gửi: hai máy cùng pull một lúc thì máy sau thấy mốc mới, không gửi đôi */
+    $a['tg'] = gmdate('Y-m-d\TH:i:s\Z'); $a['tgN'] = (int)($a['tgN'] ?? 0) + 1; unset($a['tgErr']);
+    kvSet('bot_alert', $a);
+    nhaSoRoi(function () use ($a) {
+      $e = botAlertTg(botAlertText($a, $a['tgN'] > 1));
+      if ($e === '') return;
+      /* gửi hỏng (mạng, Telegram chặn…) thì 10 phút sau thử lại, đừng chờ hết 2 giờ. Trong lúc
+         gửi, báo động có thể đã đổi hay đã xoá: chỉ ghi vào đúng cái vừa gửi. */
+      giuSo(function () use ($a, $e) {
+        $b = kvGet('bot_alert', null);
+        if (!is_array($b) || ($b['id'] ?? '') !== $a['id'] || (int)($b['tgN'] ?? 0) !== $a['tgN']) return;
+        $b['tgErr'] = $e; $b['tg'] = gmdate('Y-m-d\TH:i:s\Z', time() - botAlertNhacGiay($b) + 600);
+        kvSet('bot_alert', $b);
+      });
+    });
+  });
 }
 function botAlertSet(string $loai, string $ly, ?string $tu, int $lan): void {
   $now = gmdate('Y-m-d\TH:i:s\Z');
-  $a = kvGet('bot_alert', null);
-  /* đổi giữa báo động hỏng ↔ báo động máy/hạn (hoặc may ↔ han): coi như báo động MỚI — mã mới để popup hiện lại, Telegram gửi ngay */
-  if (is_array($a) && !empty($a['loai']) && $a['loai'] !== $loai && (botAlertNhe((string)$a['loai']) || botAlertNhe($loai))) $a = null;
-  if (!is_array($a) || empty($a['loai'])) {
-    $cu = kvGet('bot_alert_cu', null);           // vừa xoá mà hỏng lại cùng đợt → dùng lại
-    $a = (is_array($cu) && $tu !== null && ($cu['tu'] ?? '') === $tu) ? $cu
-       : ['id' => bin2hex(random_bytes(4)), 'tu' => $tu ?? $now, 'tg' => null, 'tgN' => 0];
-  }
-  /* "im" là đoán từ phía Hub — bot báo được lý do thật thì lấy lý do thật */
-  $a = array_merge($a, ['loai' => $loai, 'ly' => $ly, 'lan' => $lan, 'at' => $now]);
-  if ($tu !== null && $loai !== 'im') $a['tu'] = $tu;
-  kvSet('bot_alert', $a);
-  botAlertNhac();
+  giuSo(function () use ($loai, $ly, $tu, $lan, $now) {
+    $a = kvGet('bot_alert', null);
+    /* đổi giữa báo động hỏng ↔ báo động máy/hạn (hoặc may ↔ han): coi như báo động MỚI — mã mới để popup hiện lại, Telegram gửi ngay */
+    if (is_array($a) && !empty($a['loai']) && $a['loai'] !== $loai && (botAlertNhe((string)$a['loai']) || botAlertNhe($loai))) $a = null;
+    if (!is_array($a) || empty($a['loai'])) {
+      $cu = kvGet('bot_alert_cu', null);           // vừa xoá mà hỏng lại cùng đợt → dùng lại
+      $a = (is_array($cu) && $tu !== null && ($cu['tu'] ?? '') === $tu) ? $cu
+         : ['id' => bin2hex(random_bytes(4)), 'tu' => $tu ?? $now, 'tg' => null, 'tgN' => 0];
+    }
+    /* "im" là đoán từ phía Hub — bot báo được lý do thật thì lấy lý do thật */
+    $a = array_merge($a, ['loai' => $loai, 'ly' => $ly, 'lan' => $lan, 'at' => $now]);
+    if ($tu !== null && $loai !== 'im') $a['tu'] = $tu;
+    kvSet('bot_alert', $a);
+    botAlertNhac();
+  });
 }
 function botAlertXong(bool $may = false): void {
-  $a = kvGet('bot_alert', null);
-  if (!is_array($a) || empty($a['loai'])) return;
-  if (botAlertNhe((string)$a['loai']) !== $may) return;    // báo động máy/hạn chỉ xoá khi bot báo đã ổn, và ngược lại
-  kvSet('bot_alert', null);
-  kvSet('bot_alert_cu', $a);
-  if (!empty($a['tg']) && empty($a['tgErr'])) {   // 🚨 chưa tới được thì ✅ cũng thôi
-    [$lau, $gio] = botAlertLau((string)($a['tu'] ?? ''));
-    if ($may) botAlertTg($a['loai'] === 'han' ? "✅ <b>VPS của bot QC đã được gia hạn</b>"
-                                               : "✅ <b>Máy chủ của bot QC đã ổn lại</b>\nBộ nhớ / ổ đĩa về mức an toàn sau $lau (từ $gio).");
-    else botAlertTg("✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn $lau (từ $gio). Mục tiêu đã chỉnh về đúng khung giờ hiện tại.");
-  }
+  giuSo(function () use ($may) {
+    $a = kvGet('bot_alert', null);
+    if (!is_array($a) || empty($a['loai'])) return;
+    if (botAlertNhe((string)$a['loai']) !== $may) return;    // báo động máy/hạn chỉ xoá khi bot báo đã ổn, và ngược lại
+    kvSet('bot_alert', null);
+    kvSet('bot_alert_cu', $a);
+    if (!empty($a['tg']) && empty($a['tgErr'])) {   // 🚨 chưa tới được thì ✅ cũng thôi
+      [$lau, $gio] = botAlertLau((string)($a['tu'] ?? ''));
+      $tin = !$may ? "✅ <b>Bot QC chạy lại bình thường</b>\nGián đoạn $lau (từ $gio). Mục tiêu đã chỉnh về đúng khung giờ hiện tại."
+           : ($a['loai'] === 'han' ? "✅ <b>VPS của bot QC đã được gia hạn</b>"
+              : "✅ <b>Máy chủ của bot QC đã ổn lại</b>\nBộ nhớ / ổ đĩa về mức an toàn sau $lau (từ $gio).");
+      nhaSoRoi(fn() => botAlertTg($tin));
+    }
+  });
 }
 /* bot không gửi được số quá BOT_IM_PHUT phút (VPS tắt, cron chết, mất mạng…) — bot không tự báo được */
 function botAlertKiemIm(): void {
+  if (botImTu() === '') return;                // ngày thường tới đây là xong, chỉ đọc
+  giuSo(function () {
+    $tu = botImTu();                           // đọc lại khi đã giữ sổ: bot có thể vừa gửi được số
+    if ($tu === '') return;
+    $a = kvGet('bot_alert', null);
+    if (botAlertChin($a) && !botAlertNhe((string)$a['loai'])) { botAlertNhac(); return; }
+    if (is_array($a) && botAlertNhe((string)($a['loai'] ?? ''))) $a = null;      // đang báo máy/hạn mà bot im hẳn → đổi sang báo im
+    botAlertSet('im', is_array($a) ? (string)($a['ly'] ?? '') : '', is_array($a) && !empty($a['tu']) ? (string)$a['tu'] : $tu, 0);
+  });
+}
+/* Bot im từ lúc nào ('' = đang bình thường) */
+function botImTu(): string {
   $s = kvGet('bot_seen', null);
-  if (!is_array($s) || empty($s['okAt'])) return;
-  if (!empty(botCfg()['paused'])) return;      // chủ bấm dừng thì im là đúng
-  if (time() - (strtotime((string)$s['okAt']) ?: time()) < BOT_IM_PHUT * 60) return;
-  $a = kvGet('bot_alert', null);
-  if (botAlertChin($a) && !botAlertNhe((string)$a['loai'])) { botAlertNhac(); return; }
-  if (is_array($a) && botAlertNhe((string)($a['loai'] ?? ''))) $a = null;      // đang báo máy/hạn mà bot im hẳn → đổi sang báo im
-  botAlertSet('im', is_array($a) ? (string)($a['ly'] ?? '') : '', is_array($a) && !empty($a['tu']) ? (string)$a['tu'] : (string)$s['okAt'], 0);
+  if (!is_array($s) || empty($s['okAt'])) return '';
+  if (!empty(botCfg()['paused'])) return '';   // chủ bấm dừng thì im là đúng
+  return time() - (strtotime((string)$s['okAt']) ?: time()) < BOT_IM_PHUT * 60 ? '' : (string)$s['okAt'];
 }
 /* phần pull mang về cho app: chỉ người xem được Bot giờ */
 function botAlertFor(array $u): ?array {
@@ -2714,84 +2855,94 @@ function botView(): array {
    gửi đều mà thẻ vẫn đứng ở giờ gửi đầu tiên, trông như Hub không nhận.
    Lượt chỉ hỏi cờ (cfg) chỉ dời giờ, không đè con số của lượt gửi số. */
 function botTouch(string $id, array $in): void {
-  $devs = ingestDevs();
-  if (!isset($devs[$id])) return;
-  $devs[$id]['lastAt'] = gmdate('c');
-  $do = (string)($in['do'] ?? '');
-  $ds = $do === 'state' ? ($in['camps'] ?? []) : ($do === 'log' ? ($in['entries'] ?? []) : ($do === 'hours' ? ($in['rows'] ?? []) : null));
-  if (is_array($ds) && count($ds)) {
-    $shops = $do === 'hours' ? [(string)($in['shop'] ?? '')] : array_values(array_unique(array_map(fn($x) => (string)($x['shop'] ?? ''), $ds)));
-    $dates = $do === 'hours' ? array_map(fn($x) => (string)($x['date'] ?? ''), $ds) : [];
-    sort($dates);
-    $devs[$id]['last'] = ['rows' => count($ds), 'shops' => array_values(array_filter($shops)),
-                          'dates' => $dates ? [$dates[0], end($dates)] : null, 'bot' => $do];
-  }
-  kvSet('ingest_devs', $devs);
+  giuSo(function () use ($id, $in) {
+    $devs = ingestDevs();
+    if (!isset($devs[$id])) return;
+    $devs[$id]['lastAt'] = gmdate('c');
+    $do = (string)($in['do'] ?? '');
+    $ds = $do === 'state' ? ($in['camps'] ?? []) : ($do === 'log' ? ($in['entries'] ?? []) : ($do === 'hours' ? ($in['rows'] ?? []) : null));
+    if (is_array($ds) && count($ds)) {
+      $shops = $do === 'hours' ? [(string)($in['shop'] ?? '')] : array_values(array_unique(array_map(fn($x) => (string)($x['shop'] ?? ''), $ds)));
+      $dates = $do === 'hours' ? array_map(fn($x) => (string)($x['date'] ?? ''), $ds) : [];
+      sort($dates);
+      $devs[$id]['last'] = ['rows' => count($ds), 'shops' => array_values(array_filter($shops)),
+                            'dates' => $dates ? [$dates[0], end($dates)] : null, 'bot' => $do];
+    }
+    kvSet('ingest_devs', $devs);
+  });
+}
+/* Mọi cài đặt của bot nằm chung một ô (kv bot_cfg), nên mỗi lần sửa phải đọc bản đang có, sửa
+   đúng phần của mình rồi ghi, cả ba trong một lần giữ sổ. $sua sửa thẳng vào mảng nhận được. */
+function botCfgSua(callable $sua): array {
+  return giuSo(function () use ($sua) {
+    $c = botCfg();
+    $sua($c);
+    kvSet('bot_cfg', $c);
+    return botCfgOut($c);
+  });
 }
 /* ROAS sàn chủ tự đặt cho một chiến dịch ("shop|cid"); null = bỏ, bot tự tính lại */
 function botSan(string $key, ?float $v): array {
-  $c = botCfg();
-  if ($v === null) unset($c['san'][$key]); else $c['san'][$key] = round($v, 1);
-  kvSet('bot_cfg', $c);
-  return botCfgOut($c);
+  return botCfgSua(function (array &$c) use ($key, $v) {
+    if ($v === null) unset($c['san'][$key]); else $c['san'][$key] = round($v, 1);
+  });
 }
 /* Bảng cài đặt từng sản phẩm: [{key:"shop|cid", san:"" | số (ROAS biên), live:bool}] */
 function botSetup(array $items): array {
-  $c = botCfg();
-  foreach (array_slice($items, 0, 100) as $it) {
-    if (!is_array($it)) continue;
-    $key = mb_substr(trim((string)($it['key'] ?? '')), 0, 170, 'UTF-8');
-    if ($key === '' || strpos($key, '|') === false) continue;
-    $raw = trim(str_replace(',', '.', (string)($it['san'] ?? '')));
-    if ($raw === '') unset($c['san'][$key]);
-    elseif (is_numeric($raw) && (float)$raw >= 1 && (float)$raw <= 50) $c['san'][$key] = round((float)$raw, 1);
-    else return ['error' => 'ROAS biên phải là số từ 1 đến 50 (để trống = dùng mặc định).'];
-    if (array_key_exists('hs', $it)) {
-      $raw = trim(str_replace(',', '.', (string)$it['hs']));
-      if ($raw === '') unset($c['hs'][$key]);
-      elseif (is_numeric($raw) && (float)$raw >= 0.5 && (float)$raw <= 5) $c['hs'][$key] = round((float)$raw, 2);
-      else return ['error' => 'Hệ số Giữ phải là số từ 0,5 đến 5 (để trống = mặc định 1,2).'];
+  return giuSo(function () use ($items) {
+    $c = botCfg();
+    foreach (array_slice($items, 0, 100) as $it) {
+      if (!is_array($it)) continue;
+      $key = mb_substr(trim((string)($it['key'] ?? '')), 0, 170, 'UTF-8');
+      if ($key === '' || strpos($key, '|') === false) continue;
+      $raw = trim(str_replace(',', '.', (string)($it['san'] ?? '')));
+      if ($raw === '') unset($c['san'][$key]);
+      elseif (is_numeric($raw) && (float)$raw >= 1 && (float)$raw <= 50) $c['san'][$key] = round((float)$raw, 1);
+      else return ['error' => 'ROAS biên phải là số từ 1 đến 50 (để trống = dùng mặc định).'];
+      if (array_key_exists('hs', $it)) {
+        $raw = trim(str_replace(',', '.', (string)$it['hs']));
+        if ($raw === '') unset($c['hs'][$key]);
+        elseif (is_numeric($raw) && (float)$raw >= 0.5 && (float)$raw <= 5) $c['hs'][$key] = round((float)$raw, 2);
+        else return ['error' => 'Hệ số Giữ phải là số từ 0,5 đến 5 (để trống = mặc định 1,2).'];
+      }
+      if (array_key_exists('ct', $it)) {
+        $raw = trim(str_replace(',', '.', (string)$it['ct']));
+        if ($raw === '') unset($c['ct'][$key]);
+        elseif (is_numeric($raw) && (float)$raw >= 1 && (float)$raw <= 100) $c['ct'][$key] = round((float)$raw, 1);
+        else return ['error' => 'ROAS chuẩn tự đặt phải là số từ 1 đến 100 (để trống = tự động theo tháng trước).'];
+      }
+      if (array_key_exists('dy', $it)) {
+        $raw = trim(str_replace([',', '%'], ['.', ''], (string)$it['dy']));
+        if ($raw === '') unset($c['dy'][$key]);
+        elseif (is_numeric($raw) && (float)$raw >= 0 && (float)$raw <= 30) $c['dy'][$key] = round((float)$raw, 1);
+        else return ['error' => 'Mức Đẩy phải là số % từ 0 đến 30 (để trống = mặc định 10%).'];
+      }
+      if (array_key_exists('live', $it)) $c['live'][$key] = !empty($it['live']);
     }
-    if (array_key_exists('ct', $it)) {
-      $raw = trim(str_replace(',', '.', (string)$it['ct']));
-      if ($raw === '') unset($c['ct'][$key]);
-      elseif (is_numeric($raw) && (float)$raw >= 1 && (float)$raw <= 100) $c['ct'][$key] = round((float)$raw, 1);
-      else return ['error' => 'ROAS chuẩn tự đặt phải là số từ 1 đến 100 (để trống = tự động theo tháng trước).'];
-    }
-    if (array_key_exists('dy', $it)) {
-      $raw = trim(str_replace([',', '%'], ['.', ''], (string)$it['dy']));
-      if ($raw === '') unset($c['dy'][$key]);
-      elseif (is_numeric($raw) && (float)$raw >= 0 && (float)$raw <= 30) $c['dy'][$key] = round((float)$raw, 1);
-      else return ['error' => 'Mức Đẩy phải là số % từ 0 đến 30 (để trống = mặc định 10%).'];
-    }
-    if (array_key_exists('live', $it)) $c['live'][$key] = !empty($it['live']);
-  }
-  kvSet('bot_cfg', $c);
-  return botCfgOut($c);
+    kvSet('bot_cfg', $c);
+    return botCfgOut($c);
+  });
 }
 /* Chủ chọn trên Hub: bot quản (on) / thôi quản (!on) một chiến dịch "shop|cid" */
 function botPick(string $key, bool $on, string $title, string $by): array {
-  $c = botCfg();
-  $c['pick'][$key] = ['on' => $on, 'by' => $by, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'title' => mb_substr(trim($title), 0, 255, 'UTF-8')];
-  kvSet('bot_cfg', $c);
-  return botCfgOut($c);
+  return botCfgSua(function (array &$c) use ($key, $on, $title, $by) {
+    $c['pick'][$key] = ['on' => $on, 'by' => $by, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'title' => mb_substr(trim($title), 0, 255, 'UTF-8')];
+  });
 }
 /* Chủ bấm bật/tắt Đẩy Nhanh một chiến dịch — bot làm ở lượt tới */
 function botDn(string $key, bool $on, string $by): array {
-  $c = botCfg();
-  $c['dn'][$key] = ['on' => $on, 'by' => $by, 'at' => gmdate('Y-m-d\TH:i:s\Z')];
-  kvSet('bot_cfg', $c);
-  return botCfgOut($c);
+  return botCfgSua(function (array &$c) use ($key, $on, $by) {
+    $c['dn'][$key] = ['on' => $on, 'by' => $by, 'at' => gmdate('Y-m-d\TH:i:s\Z')];
+  });
 }
 /* Chủ bấm dừng/chạy lại — cả bot, hoặc một chiến dịch */
 function botPause(bool $on, string $key, string $by): array {
-  $c = botCfg();
-  if ($key === '') $c['paused'] = $on;
-  elseif ($on) $c['off'][$key] = true;
-  else unset($c['off'][$key]);
-  $c['by'] = $by; $c['at'] = gmdate('Y-m-d\TH:i:s\Z');
-  kvSet('bot_cfg', $c);
-  return botCfgOut($c);
+  return botCfgSua(function (array &$c) use ($on, $key, $by) {
+    if ($key === '') $c['paused'] = $on;
+    elseif ($on) $c['off'][$key] = true;
+    else unset($c['off'][$key]);
+    $c['by'] = $by; $c['at'] = gmdate('Y-m-d\TH:i:s\Z');
+  });
 }
 
 /* ============================================================
@@ -2825,21 +2976,23 @@ function chatDayVer(): int { return (int)kvGet('chat_day_ver', 0); }
 /* do: 'them' {hoi, dap, conv?} | 'xoa' {id} */
 function chatDay(array $in, string $by): array {
   $pdo = db(); chatTables($pdo);
-  $do = (string)($in['do'] ?? '');
-  if ($do === 'them') {
-    $hoi = botTxt($in['hoi'] ?? '', 300); $dap = botTxt($in['dap'] ?? '', 1000);
-    if ($hoi === '' || $dap === '') return ['error' => 'Cần điền cả "khách hỏi gì" và "trả lời sao".'];
-    if ((int)$pdo->query('SELECT COUNT(*) FROM chat_day WHERE xoa_at IS NULL')->fetchColumn() >= 300)
-      return ['error' => 'Đã có 300 điều dạy bot — xoá bớt điều cũ rồi thêm.'];
-    $pdo->prepare('INSERT INTO chat_day (hoi, dap, by_name, at, conv) VALUES (?,?,?,?,?)')
-        ->execute([$hoi, $dap, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow(), botTxt($in['conv'] ?? '', 80)]);
-  } elseif ($do === 'xoa') {
-    $st = $pdo->prepare('UPDATE chat_day SET xoa_at = ?, xoa_by = ? WHERE id = ? AND xoa_at IS NULL');
-    $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), (int)($in['id'] ?? 0)]);
-    if (!$st->rowCount()) return ['error' => 'Không thấy điều này (có thể đã xoá rồi).'];
-  } else return ['error' => 'Thao tác lạ.'];
-  kvSet('chat_day_ver', chatDayVer() + 1);
-  return ['ok' => true];
+  return giuSo(function () use ($pdo, $in, $by) {
+    $do = (string)($in['do'] ?? '');
+    if ($do === 'them') {
+      $hoi = botTxt($in['hoi'] ?? '', 300); $dap = botTxt($in['dap'] ?? '', 1000);
+      if ($hoi === '' || $dap === '') return ['error' => 'Cần điền cả "khách hỏi gì" và "trả lời sao".'];
+      if ((int)$pdo->query('SELECT COUNT(*) FROM chat_day WHERE xoa_at IS NULL')->fetchColumn() >= 300)
+        return ['error' => 'Đã có 300 điều dạy bot — xoá bớt điều cũ rồi thêm.'];
+      $pdo->prepare('INSERT INTO chat_day (hoi, dap, by_name, at, conv) VALUES (?,?,?,?,?)')
+          ->execute([$hoi, $dap, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow(), botTxt($in['conv'] ?? '', 80)]);
+    } elseif ($do === 'xoa') {
+      $st = $pdo->prepare('UPDATE chat_day SET xoa_at = ?, xoa_by = ? WHERE id = ? AND xoa_at IS NULL');
+      $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), (int)($in['id'] ?? 0)]);
+      if (!$st->rowCount()) return ['error' => 'Không thấy điều này (có thể đã xoá rồi).'];
+    } else return ['error' => 'Thao tác lạ.'];
+    kvSet('chat_day_ver', chatDayVer() + 1);
+    return ['ok' => true];
+  });
 }
 function chatNow(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function chatGet(PDO $pdo, string $conv): ?array {
@@ -2862,56 +3015,61 @@ function chatSauTraLoi(array $d): string { return trim((string)($d['bao_ban'] ??
    Trả về lệnh gửi đang chờ. */
 function chatBot(array $in): array {
   $pdo = db(); chatTables($pdo);
-  $n = ['moi' => 0, 'tl' => 0, 'kq' => 0];
-  foreach (array_slice(is_array($in['items'] ?? null) ? $in['items'] : [], 0, 200) as $x) {
-    $conv = botTxt($x['conv'] ?? '', 80);
-    if ($conv === '' || !is_array($x)) continue;
-    $tin = array_map(fn($s) => botTxt($s, 600), array_slice(is_array($x['tin'] ?? null) ? $x['tin'] : [], -8));
-    $d = ['kenh' => botTxt($x['kenh'] ?? '', 60), 'khach' => botTxt($x['khach'] ?? '', 80), 'tin' => $tin,
-          'tra_loi' => botTxt($x['tra_loi'] ?? '', 2000), 'hanh_dong' => botTxt($x['hanh_dong'] ?? '', 20),
-          'bao_ban' => botTxt($x['bao_ban'] ?? '', 600), 'ghi_chu' => botTxt($x['ghi_chu'] ?? '', 200),
-          'tKhach' => (int)($x['tKhach'] ?? 0)];
-    $cu = chatGet($pdo, $conv);
-    /* Bot đẩy lại cùng tin khách (vd soạn lại) thì giữ trạng thái chủ đã chọn */
-    if ($cu && (int)($cu['data']['tKhach'] ?? 0) >= $d['tKhach']) continue;
-    chatPut($pdo, $conv, $d, 'cho');
-    $n['moi']++;
-  }
-  foreach (array_slice(is_array($in['tl'] ?? null) ? $in['tl'] : [], 0, 200) as $x) {
-    $conv = botTxt($x['conv'] ?? '', 80);
-    $cu = $conv !== '' ? chatGet($pdo, $conv) : null;
-    if (!$cu || $cu['trang'] !== 'cho' || (int)($x['t'] ?? 0) < (int)($cu['data']['tKhach'] ?? 0)) continue;
-    $cu['data']['traLoiLuc'] = (int)$x['t'];
-    chatPut($pdo, $conv, $cu['data'], chatSauTraLoi($cu['data']), 'Sapo');
-    $n['tl']++;
-  }
-  foreach (array_slice(is_array($in['kq'] ?? null) ? $in['kq'] : [], 0, 100) as $x) {
-    $id = (int)($x['id'] ?? 0);
-    $st = $pdo->prepare('SELECT * FROM chat_lenh WHERE id = ?'); $st->execute([$id]);
-    $l = $st->fetch();
-    if (!$l || $l['trang'] !== 'cho') continue;
-    $ok = !empty($x['ok']);
-    $pdo->prepare('UPDATE chat_lenh SET trang = ?, kq = ? WHERE id = ?')
-        ->execute([$ok ? 'ok' : 'loi', botTxt($x['err'] ?? '', 300), $id]);
-    $cu = chatGet($pdo, (string)$l['conv']);
-    if ($ok && $cu && $cu['trang'] === 'cho') {
-      $cu['data']['traLoiLuc'] = (int)round(microtime(true) * 1000);
-      chatPut($pdo, (string)$l['conv'], $cu['data'], chatSauTraLoi($cu['data']), (string)$l['by_name']);
+  return giuSo(function () use ($pdo, $in) {
+    $n = ['moi' => 0, 'tl' => 0, 'kq' => 0];
+    foreach (array_slice(is_array($in['items'] ?? null) ? $in['items'] : [], 0, 200) as $x) {
+      $conv = botTxt($x['conv'] ?? '', 80);
+      if ($conv === '' || !is_array($x)) continue;
+      $tin = array_map(fn($s) => botTxt($s, 600), array_slice(is_array($x['tin'] ?? null) ? $x['tin'] : [], -8));
+      $d = ['kenh' => botTxt($x['kenh'] ?? '', 60), 'khach' => botTxt($x['khach'] ?? '', 80), 'tin' => $tin,
+            'tra_loi' => botTxt($x['tra_loi'] ?? '', 2000), 'hanh_dong' => botTxt($x['hanh_dong'] ?? '', 20),
+            'bao_ban' => botTxt($x['bao_ban'] ?? '', 600), 'ghi_chu' => botTxt($x['ghi_chu'] ?? '', 200),
+            'tKhach' => (int)($x['tKhach'] ?? 0)];
+      $cu = chatGet($pdo, $conv);
+      /* Bot đẩy lại cùng tin khách (vd soạn lại) thì giữ trạng thái chủ đã chọn */
+      if ($cu && (int)($cu['data']['tKhach'] ?? 0) >= $d['tKhach']) continue;
+      chatPut($pdo, $conv, $d, 'cho');
+      $n['moi']++;
     }
-    $n['kq']++;
-  }
-  /* Lệnh chờ quá 30 phút coi như hỏng (bot tắt) — không gửi muộn cho khách */
-  $pdo->prepare("UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
-      WHERE trang = 'cho' AND at < ?")->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 1800)]);
-  $lenh = $pdo->query("SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id")->fetchAll();
-  $r = ['ok' => true, 'n' => $n, 'lenh' => $lenh, 'dayVer' => chatDayVer()];
-  /* Bot báo bản "điều đã dạy" nó đang giữ — lệch thì gửi lại cả danh sách */
-  if (array_key_exists('dayVer', $in)) {
-    $botVer = (int)$in['dayVer'];
-    if ($botVer !== $r['dayVer']) $r['day'] = array_map(fn($x) => ['id' => $x['id'], 'hoi' => $x['hoi'], 'dap' => $x['dap']], chatDayList($pdo));
-    if ((int)kvGet('chat_day_bot', -1) !== $botVer) kvSet('chat_day_bot', $botVer);
-  }
-  return $r;
+    foreach (array_slice(is_array($in['tl'] ?? null) ? $in['tl'] : [], 0, 200) as $x) {
+      $conv = botTxt($x['conv'] ?? '', 80);
+      $cu = $conv !== '' ? chatGet($pdo, $conv) : null;
+      if (!$cu || $cu['trang'] !== 'cho' || (int)($x['t'] ?? 0) < (int)($cu['data']['tKhach'] ?? 0)) continue;
+      $cu['data']['traLoiLuc'] = (int)$x['t'];
+      chatPut($pdo, $conv, $cu['data'], chatSauTraLoi($cu['data']), 'Sapo');
+      $n['tl']++;
+    }
+    foreach (array_slice(is_array($in['kq'] ?? null) ? $in['kq'] : [], 0, 100) as $x) {
+      $id = (int)($x['id'] ?? 0);
+      $st = $pdo->prepare('SELECT * FROM chat_lenh WHERE id = ?'); $st->execute([$id]);
+      $l = $st->fetch();
+      if (!$l || $l['trang'] !== 'cho') continue;
+      $ok = !empty($x['ok']);
+      $pdo->prepare('UPDATE chat_lenh SET trang = ?, kq = ? WHERE id = ?')
+          ->execute([$ok ? 'ok' : 'loi', botTxt($x['err'] ?? '', 300), $id]);
+      $cu = chatGet($pdo, (string)$l['conv']);
+      /* Khách nhắn thêm trong lúc câu trả lời còn đang đi thì việc vẫn mở: người bấm gửi chưa
+         thấy tin mới đó. Lúc còn chờ, cột kq giữ giờ tin khách mà câu này trả lời (chatAct). */
+      $them = $cu && $l['kq'] !== null && (int)($cu['data']['tKhach'] ?? 0) > (int)$l['kq'];
+      if ($ok && $cu && !$them && $cu['trang'] === 'cho') {
+        $cu['data']['traLoiLuc'] = (int)round(microtime(true) * 1000);
+        chatPut($pdo, (string)$l['conv'], $cu['data'], chatSauTraLoi($cu['data']), (string)$l['by_name']);
+      }
+      $n['kq']++;
+    }
+    /* Lệnh chờ quá 30 phút coi như hỏng (bot tắt) — không gửi muộn cho khách */
+    $pdo->prepare("UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
+        WHERE trang = 'cho' AND at < ?")->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 1800)]);
+    $lenh = $pdo->query("SELECT id, conv, text, by_name FROM chat_lenh WHERE trang = 'cho' ORDER BY id")->fetchAll();
+    $r = ['ok' => true, 'n' => $n, 'lenh' => $lenh, 'dayVer' => chatDayVer()];
+    /* Bot báo bản "điều đã dạy" nó đang giữ — lệch thì gửi lại cả danh sách */
+    if (array_key_exists('dayVer', $in)) {
+      $botVer = (int)$in['dayVer'];
+      if ($botVer !== $r['dayVer']) $r['day'] = array_map(fn($x) => ['id' => $x['id'], 'hoi' => $x['hoi'], 'dap' => $x['dap']], chatDayList($pdo));
+      if ((int)kvGet('chat_day_bot', -1) !== $botVer) kvSet('chat_day_bot', $botVer);
+    }
+    return $r;
+  });
 }
 
 /* Trang web: việc chưa xong + việc xong trong 3 ngày, kèm lệnh gửi gần nhất của mỗi hội thoại */
@@ -2924,7 +3082,7 @@ function chatList(): array {
   $st->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 3 * 86400)]);
   $lenh = [];
   foreach ($pdo->query('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)')->fetchAll() as $l)
-    $lenh[$l['conv']] = ['id' => (int)$l['id'], 'trang' => $l['trang'], 'kq' => (string)$l['kq'], 'at' => $l['at'], 'by' => $l['by_name'], 'text' => $l['text']];
+    $lenh[$l['conv']] = ['id' => (int)$l['id'], 'trang' => $l['trang'], 'kq' => $l['trang'] === 'cho' ? '' : (string)$l['kq'], 'at' => $l['at'], 'by' => $l['by_name'], 'text' => $l['text']];
   $ds = [];
   foreach ($st->fetchAll() as $r)
     $ds[] = ['conv' => $r['conv'], 'trang' => $r['trang'], 'at' => $r['at'], 'xong_at' => $r['xong_at'], 'xong_by' => $r['xong_by'],
@@ -2938,50 +3096,55 @@ function chatList(): array {
    lời], …] đã đổi — gửi nguyên danh sách đó lại vào `mo` là về như cũ. */
 function chatDon(array $in, string $by): array {
   $pdo = db(); chatTables($pdo);
-  $mo = $in['mo'] ?? null;
-  $don = [];
-  if (is_array($mo)) {
-    $st = $pdo->prepare("UPDATE chat_viec SET trang = 'theo', xong_at = NULL, xong_by = ? WHERE conv = ? AND trang = 'xong'");
-    $pdo->beginTransaction();
-    foreach (array_slice($mo, 0, 1000) as $x) {
-      if (!is_array($x)) continue;
-      $st->execute([botTxt($x[1] ?? '', 60) ?: 'Sapo', (string)($x[0] ?? '')]);
-      if ($st->rowCount()) $don[] = $x;
+  return giuSo(function () use ($pdo, $in, $by) {
+    $mo = $in['mo'] ?? null;
+    $don = [];
+    if (is_array($mo)) {
+      $st = $pdo->prepare("UPDATE chat_viec SET trang = 'theo', xong_at = NULL, xong_by = ? WHERE conv = ? AND trang = 'xong'");
+      foreach (array_slice($mo, 0, 1000) as $x) {
+        if (!is_array($x)) continue;
+        $st->execute([botTxt($x[1] ?? '', 60) ?: 'Sapo', (string)($x[0] ?? '')]);
+        if ($st->rowCount()) $don[] = $x;
+      }
+      return ['don' => $don];
     }
-    $pdo->commit();
+    $truoc = (string)($in['truoc'] ?? '');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/', $truoc)) return ['error' => 'Thiếu mốc giờ.'];
+    $q = $pdo->prepare("SELECT conv, xong_by FROM chat_viec WHERE trang = 'theo' AND at < ? ORDER BY at");
+    $q->execute([substr($truoc, 0, 19) . 'Z']);
+    $ds = $q->fetchAll();
+    $st = $pdo->prepare("UPDATE chat_viec SET trang = 'xong', xong_at = ?, xong_by = ? WHERE conv = ? AND trang = 'theo'");
+    foreach ($ds as $r) {
+      $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), $r['conv']]);
+      if ($st->rowCount()) $don[] = [(string)$r['conv'], (string)$r['xong_by']];
+    }
     return ['don' => $don];
-  }
-  $truoc = (string)($in['truoc'] ?? '');
-  if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/', $truoc)) return ['error' => 'Thiếu mốc giờ.'];
-  $q = $pdo->prepare("SELECT conv, xong_by FROM chat_viec WHERE trang = 'theo' AND at < ? ORDER BY at");
-  $q->execute([substr($truoc, 0, 19) . 'Z']);
-  $ds = $q->fetchAll();
-  $st = $pdo->prepare("UPDATE chat_viec SET trang = 'xong', xong_at = ?, xong_by = ? WHERE conv = ? AND trang = 'theo'");
-  $pdo->beginTransaction();
-  foreach ($ds as $r) {
-    $st->execute([chatNow(), mb_substr($by, 0, 60, 'UTF-8'), $r['conv']]);
-    if ($st->rowCount()) $don[] = [(string)$r['conv'], (string)$r['xong_by']];
-  }
-  $pdo->commit();
-  return ['don' => $don];
+  });
 }
-/* act: 'xong' | 'mo' (mở lại) | 'gui' (nhờ bot gửi `text`) */
-function chatAct(string $conv, string $act, string $text, string $by): array {
+/* act: 'xong' | 'mo' (mở lại) | 'gui' (nhờ bot gửi `text`). $thay = giờ tin khách mới nhất đang
+   hiện trên màn hình người bấm (null = bản app cũ không gửi). Trang 30 giây mới hỏi lại một lần:
+   khách nhắn thêm trong lúc đó thì người bấm đang làm theo tin CŨ, để đóng việc là câu hỏi mới
+   biến mất mà chưa ai đọc. */
+function chatAct(string $conv, string $act, string $text, string $by, ?int $thay = null): array {
   $pdo = db(); chatTables($pdo);
-  $cu = chatGet($pdo, $conv);
-  if (!$cu) return ['error' => 'Không thấy hội thoại này.'];
-  if ($act === 'xong') chatPut($pdo, $conv, $cu['data'], 'xong', $by);
-  elseif ($act === 'mo') chatPut($pdo, $conv, $cu['data'], 'cho');
-  elseif ($act === 'gui') {
-    $text = trim(mb_substr($text, 0, 2000, 'UTF-8'));
-    if ($text === '') return ['error' => 'Câu trả lời đang trống.'];
-    if ($cu['trang'] !== 'cho') return ['error' => 'Khách này đã được trả lời rồi.'];
-    $st = $pdo->prepare("SELECT COUNT(*) FROM chat_lenh WHERE conv = ? AND trang = 'cho'"); $st->execute([$conv]);
-    if ((int)$st->fetchColumn() > 0) return ['error' => 'Đang chờ bot gửi câu trước.'];
-    $pdo->prepare("INSERT INTO chat_lenh (conv, text, by_name, at, trang) VALUES (?,?,?,?, 'cho')")
-        ->execute([$conv, $text, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow()]);
-  } else return ['error' => 'Thao tác lạ.'];
-  return ['ok' => true];
+  return giuSo(function () use ($pdo, $conv, $act, $text, $by, $thay) {
+    $cu = chatGet($pdo, $conv);
+    if (!$cu) return ['error' => 'Không thấy hội thoại này.'];
+    if ($thay !== null && $act !== 'mo' && (int)($cu['data']['tKhach'] ?? 0) > $thay)
+      return ['error' => 'Khách vừa nhắn thêm. Đọc tin mới rồi bấm lại nhé.'];
+    if ($act === 'xong') chatPut($pdo, $conv, $cu['data'], 'xong', $by);
+    elseif ($act === 'mo') chatPut($pdo, $conv, $cu['data'], 'cho');
+    elseif ($act === 'gui') {
+      $text = trim(mb_substr($text, 0, 2000, 'UTF-8'));
+      if ($text === '') return ['error' => 'Câu trả lời đang trống.'];
+      if ($cu['trang'] !== 'cho') return ['error' => 'Khách này đã được trả lời rồi.'];
+      $st = $pdo->prepare("SELECT COUNT(*) FROM chat_lenh WHERE conv = ? AND trang = 'cho'"); $st->execute([$conv]);
+      if ((int)$st->fetchColumn() > 0) return ['error' => 'Đang chờ bot gửi câu trước.'];
+      $pdo->prepare("INSERT INTO chat_lenh (conv, text, by_name, at, trang, kq) VALUES (?,?,?,?, 'cho', ?)")
+          ->execute([$conv, $text, mb_substr($by ?: 'Waxshop', 0, 60, 'UTF-8'), chatNow(), (string)(int)($cu['data']['tKhach'] ?? 0)]);
+    } else return ['error' => 'Thao tác lạ.'];
+    return ['ok' => true];
+  });
 }
 
 /* ============================================================

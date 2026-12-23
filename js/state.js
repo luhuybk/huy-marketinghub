@@ -1097,7 +1097,7 @@ const BY = {owner:'bạn', staff:'nhân viên', telegram:'nút Telegram', auto:'
 const whoAmI = () => (window.Server && Server.role() === 'staff') ? 'staff' : 'owner';
 
 function stamp(o){
-  o.updatedAt = now();
+  dongGio(o);
   o.by = whoAmI();
   if(!o.id) o.id = uid();
   if(o.deleted===undefined) o.deleted = false;
@@ -1106,7 +1106,15 @@ function stamp(o){
 /* Đổi mốc thời gian mà KHÔNG đổi người sửa — dùng khi bạn chỉ đánh dấu
    "đã xem", chứ không phải sửa nội dung. Ghi đè o.by ở đây thì mất luôn
    thông tin ai đã nhập, tức là mất chính thứ mục Cần duyệt dựa vào. */
-function touch(o){ o.updatedAt = now(); return o; }
+function touch(o){ dongGio(o); return o; }
+/* Giờ đóng luôn MỚI HƠN bản đang cầm trong tay. Hai máy lệch đồng hồ thì máy chạy chậm sửa
+   lại thứ máy chạy nhanh vừa sửa sẽ ra giờ "cũ hơn": máy chủ bỏ qua, chữ vừa gõ chỉ còn trên
+   đúng máy đó mà không báo gì. Cộng số lẻ ngẫu nhiên chứ không cộng đúng 1, để hai máy cùng
+   sửa từ một bản không ra trùng giờ mà khác chữ. Bản PHP: isoSau() trong api/lib.php. */
+function dongGio(o){
+  const t = Date.now(), cu = Date.parse(o.updatedAt || '');
+  o.updatedAt = new Date(cu >= t ? cu + 1 + Math.floor(Math.random() * 999) : t).toISOString();
+}
 
 function alive(arr){ return (arr||[]).filter(x => !x.deleted); }
 
@@ -1265,7 +1273,7 @@ function linkProducts(){
   (db.bookings || []).forEach(b => {
     if (b.productId || !b.product) return;
     const id = byName[norm(b.product)];
-    if (id){ b.productId = id; b.updatedAt = now(); }
+    if (id){ b.productId = id; dongGio(b); }
   });
 }
 

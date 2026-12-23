@@ -7413,14 +7413,17 @@ function cxCard(x){
     const cho = l && l.trang === 'cho';
     const val = cho ? l.text : cx.nhap[x.conv] != null ? cx.nhap[x.conv] : (x.tra_loi || '');
     const tt = cho ? `<div class="cx-st">⏳ Đang chờ bot gửi… (${esc(l.by)})</div>`
-      : l && l.trang === 'loi' ? `<div class="cx-st bad">⚠️ Lần gửi trước không được: ${esc(l.kq || 'lỗi')}</div>` : '';
+      : l && l.trang === 'loi' ? `<div class="cx-st bad">⚠️ Lần gửi trước không được: ${esc(l.kq || 'lỗi')}</div>`
+      : l && l.trang === 'ok' ? `<div class="cx-st dim">📤 Câu gửi trước đó · ${esc(cxGio(l.at))} (${esc(l.by)}): ${esc(l.text)}</div>` : '';
+    /* Giờ tin khách nằm ngay trên nút: đang gõ thì thẻ chưa vẽ lại, mà cx.items đã là bản mới */
+    const tk = `data-tk="${+x.tKhach || 0}"`;
     return `<div class="card cx-card">${head}${tin}${bao}${ghi}
       <textarea class="inp cx-ta" data-cx="${id}" data-no-list data-no-autocap rows="${Math.min(9, Math.max(3, Math.ceil(val.length / 38) + 1))}" ${cho ? 'readonly' : ''}
         placeholder="Câu trả lời cho khách…">${esc(val)}</textarea>${tt}
       <div class="btns cx-btns">
-        <button class="btn sm pri" data-act="cxgui" data-id="${id}" ${cho || cx.dang[x.conv] ? 'disabled' : ''}>📤 Gửi cho khách</button>
+        <button class="btn sm pri" data-act="cxgui" data-id="${id}" ${tk} ${cho || cx.dang[x.conv] ? 'disabled' : ''}>📤 Gửi cho khách</button>
         <button class="btn sm" data-act="cxchep" data-id="${id}">📋 Chép</button>
-        <button class="btn sm" data-act="cxxong" data-id="${id}">✅ Đã xử lý</button>
+        <button class="btn sm" data-act="cxxong" data-id="${id}" ${tk}>✅ Đã xử lý</button>
         <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
         ${day}
       </div>${dayO}</div>`;
@@ -7429,7 +7432,7 @@ function cxCard(x){
     : x.traLoiLuc ? `<div class="cx-st dim">Đã trả lời trong Sapo · ${esc(cxGio(x.traLoiLuc))}</div>` : '';
   if (x.trang === 'theo') return `<div class="card cx-card">${head}${tin}${bao}${da}
       <div class="btns cx-btns">
-        <button class="btn sm pri" data-act="cxxong" data-id="${id}">✅ Xong việc</button>
+        <button class="btn sm pri" data-act="cxxong" data-id="${id}" data-tk="${+x.tKhach || 0}">✅ Xong việc</button>
         <a class="btn sm" href="${SAPO_CHAT}" target="_blank" rel="noopener">Sapo ↗</a>
         ${day}
       </div>${dayO}</div>`;
@@ -7465,11 +7468,25 @@ function cxDayView(){
         <button class="btn sm cx-xoa" data-act="cxdayxoa" data-id="${d.id}">🗑 Xoá</button></div>
     </div>`).join('')}</div>`;
 }
-async function cxLam(conv, act, text){
+async function cxLam(conv, act, text, tk){
+  let cu = false;
   cx.dang[conv] = true; render();
-  try { const r = await Server.chatAct(conv, act, text); if (act === 'gui') delete cx.nhap[conv]; await loadChat(r); return true; }
-  catch(e){ toast(e.message || 'Không được'); return false; }
-  finally { delete cx.dang[conv]; render(); }
+  try { const r = await Server.chatAct(conv, act, text, tk); if (act === 'gui') delete cx.nhap[conv]; await loadChat(r); return true; }
+  /* máy chủ từ chối = màn hình đang cũ (khách vừa nhắn thêm, người khác vừa trả lời): tải lại luôn. Chữ đang gõ vẫn giữ */
+  catch(e){ toast(e.message || 'Không được'); if (e.status){ cu = true; await loadChat(); } return false; }
+  finally { delete cx.dang[conv]; render(); if (cu) cxToi(conv); }
+}
+/* Đưa thẻ của khách đang chờ về giữa màn hình. Khách nhắn sau thì thẻ xuống cuối danh sách: để
+   nguyên đó thì bấm lại ngay chỗ cũ là trúng nút của khách khác. */
+function cxToi(conv){
+  const cho = cx.items.filter(x => x.trang === 'cho');
+  if (!cho.some(x => x.conv === conv)) return;
+  ui.cxTab = 'cho'; ui.cxN = Math.max(+ui.cxN || 0, cho.length); render();
+  const nut = [...document.querySelectorAll('.cx-card [data-act="cxxong"]')].find(el => el.dataset.id === conv);
+  if (!nut) return;
+  const the = nut.closest('.cx-card');
+  the.scrollIntoView({block:'center'});
+  the.animate([{outline:'2px solid var(--warn)'}, {outline:'2px solid var(--warn)'}, {outline:'2px solid transparent'}], 2400);
 }
 Object.assign(ACTIONS, {
   cxtab:  id => { ui.cxTab = id; ui.cxN = 0; render(); window.scrollTo(0, 0); },
@@ -7480,11 +7497,11 @@ Object.assign(ACTIONS, {
     try { const r = await Server.chatDon({mo: cx.vuaDon || []}); cx.vuaDon = null; await loadChat(r); render(); toast('Đã mở lại ' + (r.don || []).length + ' việc'); }
     catch(e){ toast(e.message || 'Không hoàn tác được'); }
   },
-  cxgui:  async id => {
+  cxgui:  async (id, el) => {
     const x = cx.items.find(i => i.conv === id); if (!x) return;
     const t = (cx.nhap[id] != null ? cx.nhap[id] : x.tra_loi || '').trim();
     if (!t){ toast('Câu trả lời đang trống'); return; }
-    if (await cxLam(id, 'gui', t)) toast('Đã nhờ bot gửi — vài giây nữa sẽ lên Sapo');
+    if (await cxLam(id, 'gui', t, +el.dataset.tk)) toast('Đã nhờ bot gửi — vài giây nữa sẽ lên Sapo');
   },
   cxchep: async id => {
     const x = cx.items.find(i => i.conv === id); if (!x) return;
@@ -7492,7 +7509,7 @@ Object.assign(ACTIONS, {
     try { await navigator.clipboard.writeText(t); toast('Đã chép câu trả lời'); } catch(e){ toast('Không chép được'); }
   },
   cxten:  id => { const x = cx.items.find(i => i.conv === id); if (x && x.khach) copyText(x.khach, `Đã chép tên "${x.khach}" — dán vào ô tìm của Sapo`); },
-  cxxong: async id => { if (await cxLam(id, 'xong')) toast('Đã chuyển sang Đã xong'); },
+  cxxong: async (id, el) => { if (await cxLam(id, 'xong', '', +el.dataset.tk)) toast('Đã chuyển sang Đã xong'); },
   cxmo:   async id => { await cxLam(id, 'mo'); },
   /* 🎓 mở ô dạy trên thẻ: điền sẵn câu khách hỏi gần nhất + câu đang nằm trong ô trả lời (hoặc câu đã gửi) */
   cxday:  id => {

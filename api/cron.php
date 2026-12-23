@@ -56,25 +56,63 @@ $hour  = (int)$nowVn->format('G');
 $force = !empty($_GET['force']);
 $nowIso = $nowVn->format('c');
 
+/* Mỗi lúc chỉ một lượt được gửi. Telegram chậm thì một lượt kéo dài cả phút, lượt sau vào
+   chồng lên là tin ra lộn xộn. Khoá bằng tệp: lượt trước có chết giữa chừng thì máy chủ tự
+   nhả, không bao giờ kẹt. Hosting không cho khoá tệp thì cứ chạy như thường. */
+$khoa = @fopen($DB_FILE . '.lich', 'c');
+$ban  = 0;
+if ($khoa && !@flock($khoa, LOCK_EX | LOCK_NB, $ban) && $ban) done('Lượt trước chưa gửi xong.');
+
 /* ---- việc nào tới hạn ----
    Danh sách do app đẩy lên, mỗi việc mang một ngày hẹn tuyệt đối. Nhờ
-   vậy cron vẫn nhắc đúng cả khi bạn cả tuần không mở app. */
-$tasks  = kvGet('reminders', []) ?: [];
-/* cộng việc máy chủ tự dựng: gợi ý nâng ROAS mục tiêu (adTgTasks) — hỏng thì
-   bỏ qua, đừng để nó làm tắt cả đợt nhắc */
-try { $tasks = array_merge($tasks, adTgTasks()); } catch (Throwable $e) {}
-/* và việc "Quét đối thủ" khi có từ khoá / gian hàng tới hạn (rvNhac) */
-try { $tasks = array_merge($tasks, rvNhacTasks()); } catch (Throwable $e) {}
-$snooze = kvGet('tg_snooze', []) ?: [];
-$last   = kvGet('tg_last', []) ?: [];
+   vậy cron vẫn nhắc đúng cả khi bạn cả tuần không mở app.
 
-/* Dọn các lệnh hoãn đã hết hạn cho bảng khỏi phình. Mốc hoãn lưu theo UTC
-   nên so sánh chuỗi thẳng được, không phải lo lệch múi giờ. */
-$utcNow = gmdate('Y-m-d\TH:i:s\Z');
-$snooze = array_filter($snooze, fn($until) => (string)$until > $utcNow);
+   Trả [việc của luồng này tới hạn mà không đang bị hoãn, phần chưa nhắc hôm nay]. Đọc thẳng
+   từ sổ mỗi lần gọi: gửi mười hai tin mất cả chục giây, trong lúc đó bạn có thể đã bấm xong,
+   dời hay hoãn một việc đứng sau. */
+$canNhac = function (string $feed, string $limit) use ($today): array {
+  $tasks = kvGet('reminders', []) ?: [];
+  /* cộng việc máy chủ tự dựng: gợi ý nâng ROAS mục tiêu (adTgTasks) — hỏng thì
+     bỏ qua, đừng để nó làm tắt cả đợt nhắc */
+  try { $tasks = array_merge($tasks, adTgTasks()); } catch (Throwable $e) {}
+  /* và việc "Quét đối thủ" khi có từ khoá / gian hàng tới hạn (rvNhac) */
+  try { $tasks = array_merge($tasks, rvNhacTasks()); } catch (Throwable $e) {}
+  /* Mốc hoãn lưu theo UTC nên so sánh chuỗi thẳng được, không phải lo lệch múi giờ. */
+  $utcNow = gmdate('Y-m-d\TH:i:s\Z');
+  $snooze = kvGet('tg_snooze', []) ?: [];
+  $due = array_values(array_filter($tasks, function ($t) use ($feed, $limit, $snooze, $utcNow) {
+    $f = (string)($t['feed'] ?? 'booking');
+    if ($f !== $feed) return false;
+    if ((string)($t['due'] ?? '') === '' || $t['due'] > $limit) return false;
+    return (string)($snooze[(string)($t['id'] ?? '')] ?? '') <= $utcNow;
+  }));
+  /* Đã nhắc việc nào hôm nay rồi thì thôi. Nhớ theo TỪNG VIỆC chứ không
+     phải theo ngày — nếu không thì đổi giờ nhắc giữa ngày, hoặc bấm hoãn
+     rồi hết hạn hoãn, đều sẽ bị chặn im lặng. */
+  $L    = (kvGet('tg_last', []) ?: [])[$feed] ?? [];
+  $sent = ((string)($L['date'] ?? '') === $today) ? (array)($L['ids'] ?? []) : [];
+  return [$due, array_values(array_filter($due, fn($t) => !in_array((string)($t['id'] ?? ''), $sent, true)))];
+};
+/* Sửa phần của một luồng trong sổ "hôm nay đã nhắc gì": $sua nhận danh sách đã nhắc, trả danh
+   sách mới và những ô cần ghi kèm. */
+$ghiLast = function (string $feed, callable $sua) use ($today, $nowIso): void {
+  giuSo(function () use ($feed, $sua, $today, $nowIso) {
+    $last = kvGet('tg_last', []) ?: [];
+    $L = $last[$feed] ?? [];
+    [$ids, $them] = $sua((string)($L['date'] ?? '') === $today ? array_values((array)($L['ids'] ?? [])) : []);
+    $last[$feed] = ['date' => $today, 'ids' => array_values(array_unique($ids)), 'at' => $nowIso] + $them;
+    kvSet('tg_last', $last);
+  });
+};
+
+/* Dọn các lệnh hoãn đã hết hạn cho bảng khỏi phình */
+giuSo(function () {
+  $sn  = kvGet('tg_snooze', []) ?: [];
+  $con = array_filter($sn, fn($den) => (string)$den > gmdate('Y-m-d\TH:i:s\Z'));
+  if (count($con) !== count($sn)) kvSet('tg_snooze', (object)$con);
+});
 
 $report = [];
-$wrote  = false;
 
 foreach (TG_FEEDS as $feed) {
   $g = $c['feeds'][$feed];
@@ -97,19 +135,7 @@ foreach (TG_FEEDS as $feed) {
   $limit = $g['lead'] > 0
     ? (clone $nowVn)->modify('+' . (int)$g['lead'] . ' days')->format('Y-m-d')
     : $today;
-  $due = array_values(array_filter($tasks, function ($t) use ($feed, $limit, $snooze) {
-    $f = (string)($t['feed'] ?? 'booking');
-    if ($f !== $feed) return false;
-    if ((string)($t['due'] ?? '') === '' || $t['due'] > $limit) return false;
-    return !isset($snooze[(string)($t['id'] ?? '')]);
-  }));
-
-  /* Đã nhắc việc nào hôm nay rồi thì thôi. Nhớ theo TỪNG VIỆC chứ không
-     phải theo ngày — nếu không thì đổi giờ nhắc giữa ngày, hoặc bấm hoãn
-     rồi hết hạn hoãn, đều sẽ bị chặn im lặng. */
-  $L    = $last[$feed] ?? [];
-  $sent = ((string)($L['date'] ?? '') === $today) ? array_values((array)($L['ids'] ?? [])) : [];
-  $fresh = array_values(array_filter($due, fn($t) => !in_array((string)($t['id'] ?? ''), $sent, true)));
+  [$due, $fresh] = $canNhac($feed, $limit);
 
   if (!$fresh) { $report[] = "$label: không có việc mới (" . count($due) . ' tới hạn, đã nhắc hết)'; continue; }
 
@@ -125,12 +151,23 @@ foreach (TG_FEEDS as $feed) {
     [$ok, $m] = tgSend($c['token'], $chat, tgFeedHead($feed, count($fresh), $today), $topic);
     if (!$ok) $err = $m;
   }
-  $okIds = [];
+  $gui = 0; $hong = '';
   if ($err === '') {
     foreach ($show as $t) {
-      [$ok, $m] = tgSend($c['token'], $chat, tgTaskText($t, $today), $topic, tgTaskKeys($t));
-      if (!$ok) { $err = $m; break; }
-      $okIds[] = (string)($t['id'] ?? '');
+      $id = (string)($t['id'] ?? '');
+      /* Xem lại việc này còn phải nhắc không, rồi ghi "đã nhắc" TRƯỚC khi gửi. Ghi sau thì
+         bấm hoãn ngay khi tin vừa tới sẽ bị câu ghi này đè mất, và tới giờ hẹn không ai nhắc. */
+      $nhan = giuSo(function () use ($canNhac, $ghiLast, $feed, $limit, $id, $gui) {
+        foreach ($canNhac($feed, $limit)[1] as $x) if ((string)($x['id'] ?? '') === $id) {
+          $ghiLast($feed, fn($ids) => [array_merge($ids, [$id]), ['n' => $gui + 1]]);
+          return $x;
+        }
+        return null;
+      });
+      if (!$nhan) continue;
+      [$ok, $m] = tgSend($c['token'], $chat, tgTaskText($nhan, $today), $topic, tgTaskKeys($nhan));
+      if (!$ok) { $err = $m; $hong = $id; break; }
+      $gui++;
     }
   }
   if ($err === '' && count($fresh) > $CAP) {
@@ -138,16 +175,11 @@ foreach (TG_FEEDS as $feed) {
     /* phần tràn chưa gửi thì đừng đánh dấu đã gửi, mai còn nhắc lại */
   }
 
-  $last[$feed] = ['date' => $today, 'ids' => array_values(array_unique(array_merge($sent, $okIds))),
-                  'at' => $nowIso, 'n' => count($okIds)];
-  if ($err !== '') $last[$feed]['error'] = $err;
-  $wrote = true;
+  /* tin hỏng thì gạch lại khỏi sổ "đã nhắc": chưa tới tay bạn, lượt sau phải nhắc tiếp */
+  if ($err !== '') $ghiLast($feed, fn($ids) => [array_diff($ids, [$hong]), ['n' => $gui, 'error' => $err]]);
 
-  $report[] = "$label: " . ($err !== '' ? 'hỏng sau ' . count($okIds) . ' tin — ' . $err
-                                        : 'đã gửi ' . count($okIds) . ' việc');
+  $report[] = "$label: " . ($err !== '' ? 'hỏng sau ' . $gui . ' tin — ' . $err
+                                        : 'đã gửi ' . $gui . ' việc');
 }
-
-if ($wrote) kvSet('tg_last', $last);
-kvSet('tg_snooze', (object)$snooze);
 
 done(implode("\n", $report));

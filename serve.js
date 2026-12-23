@@ -296,7 +296,7 @@ function itemApply(ref, set, todayYmd){
   if (!row) return [false, 'Bản ghi đã bị xoá trên máy chủ.'];
   let d; try { d = JSON.parse(row.data); } catch(e){ return [false, 'Bản ghi hỏng.']; }
   Object.entries(set).forEach(([p, v]) => pathSet(d, p, v === '$today' ? todayYmd : v));
-  const at = new Date().toISOString();
+  const at = isoSau(itemLuc(kind, id));
   d.id = id; d.updatedAt = at;
   db().prepare('UPDATE items SET data = ?, updated_at = ? WHERE kind = ? AND item_id = ?')
       .run(JSON.stringify(d), at, kind, id);
@@ -334,6 +334,9 @@ function vnNow(){
 }
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const iso = (t) => new Date(t || Date.now()).toISOString();
+/* giờ đóng luôn mới hơn bản đang có: bản Node của isoSau() trong api/lib.php */
+const isoSau = cu => { const t = Date.now(), c = Date.parse(cu || ''); return iso(c >= t ? c + 1 + Math.floor(Math.random() * 999) : t); };
+const itemLuc = (kind, id) => (db().prepare('SELECT updated_at u FROM items WHERE kind = ? AND item_id = ?').get(kind, id) || {}).u || '';
 
 function cookieOf(req, name){
   const raw = req.headers.cookie || '';
@@ -734,7 +737,7 @@ function api(req, res, body){
     }
     case 'chat_act': {
       if (!perm('chat')) return;
-      const r = chatAct(String(inp.conv || ''), String(inp.act || ''), String(inp.text || ''), (me && me.name) || '');
+      const r = chatAct(String(inp.conv || ''), String(inp.act || ''), String(inp.text || ''), (me && me.name) || '', inp.tk);
       return r.error ? fail(r.error) : send(Object.assign({ok:true}, chatList()));
     }
     case 'chat_don': {
@@ -984,17 +987,33 @@ async function cron(req, res){
   if (!c.token)   return txt('Chưa đặt mã bot.');
 
   const nowVn = vnNow(), force = q.get('force') === '1', nowIso = iso();
-  let tasks = kvGet('reminders', []) || [];
-  /* cộng gợi ý nâng ROAS mục tiêu — xem api/cron.php */
-  try { tasks = tasks.concat(adTgTasks()); } catch(e){}
-  try { tasks = tasks.concat(rvNhac().tasks); } catch(e){}
-  const last  = kvGet('tg_last', {}) || {};
+  if (cron.dang) return txt('Lượt trước chưa gửi xong.');
+  cron.dang = true;
+  try { return txt(await cronGui(c, nowVn, force, nowIso)); } finally { cron.dang = false; }
+}
+async function cronGui(c, nowVn, force, nowIso){
+  /* $canNhac và $ghiLast bên api/cron.php: đọc lại từ sổ mỗi lần gọi, vì gửi xong một tin là
+     có thể đã có người bấm xong / hoãn / dời việc đứng sau */
+  const canNhac = (feed, limit) => {
+    let tasks = kvGet('reminders', []) || [];
+    try { tasks = tasks.concat(adTgTasks()); } catch(e){}
+    try { tasks = tasks.concat(rvNhac().tasks); } catch(e){}
+    const snooze = kvGet('tg_snooze', {}) || {}, luc = iso(), L = (kvGet('tg_last', {}) || {})[feed] || {};
+    const due = tasks.filter(t => (t.feed || 'booking') === feed && t.due && t.due <= limit && String(snooze[String(t.id || '')] || '') <= luc);
+    const sent = L.date === nowVn.date ? (L.ids || []) : [];
+    return [due, due.filter(t => !sent.includes(String(t.id || '')))];
+  };
+  const ghiLast = (feed, sua) => {
+    const last = kvGet('tg_last', {}) || {}, L = last[feed] || {};
+    const [ids, them] = sua(L.date === nowVn.date ? (L.ids || []).slice() : []);
+    last[feed] = Object.assign({date:nowVn.date, ids:[...new Set(ids)], at:nowIso}, them);
+    kvSet('tg_last', last);
+  };
   /* dọn các lệnh hoãn đã hết hạn cho bảng khỏi phình */
-  const snooze = Object.fromEntries(
-    Object.entries(kvGet('tg_snooze', {}) || {}).filter(([, until]) => String(until) > nowIso));
+  kvSet('tg_snooze', Object.fromEntries(
+    Object.entries(kvGet('tg_snooze', {}) || {}).filter(([, until]) => String(until) > nowIso)));
 
   const report = [];
-  let wrote = false;
 
   for (const feed of TG_FEEDS){
     const g = c.feeds[feed], label = TG_FEED_LABEL[feed];
@@ -1010,15 +1029,8 @@ async function cron(req, res){
     const limit = g.lead > 0
       ? new Date(Date.parse(nowVn.date + 'T00:00:00Z') + g.lead * 86400e3).toISOString().slice(0,10)
       : nowVn.date;
-    const due = tasks.filter(t => (t.feed || 'booking') === feed
-      && t.due && t.due <= limit && !(String(t.id || '') in snooze));
-
-    /* Nhớ theo TỪNG VIỆC chứ không phải theo ngày — nếu không thì đổi giờ
-       nhắc giữa ngày, hoặc hết hạn hoãn, đều bị chặn im lặng. */
-    const L = last[feed] || {};
-    const sent = L.date === nowVn.date ? (L.ids || []).slice() : [];
-    const fresh = due.filter(t => !sent.includes(String(t.id || '')))
-                     .sort((a,b) => a.due.localeCompare(b.due));
+    const [due, fresh] = canNhac(feed, limit);
+    fresh.sort((a,b) => a.due.localeCompare(b.due));
     if (!fresh.length){
       report.push(`${label}: không có việc mới (${due.length} tới hạn, đã nhắc hết)`);
       continue;
@@ -1030,26 +1042,24 @@ async function cron(req, res){
       const [ok, m] = await tgSend(c.token, chat, tgFeedHead(feed, fresh.length, nowVn.date), topic);
       if (!ok) err = m;
     }
-    const okIds = [];
+    let gui = 0, hong = '';
     if (!err){
-      for (const t of show){
+      for (const t0 of show){
+        const id = String(t0.id || ''), t = canNhac(feed, limit)[1].find(x => String(x.id || '') === id);
+        if (!t) continue;
+        ghiLast(feed, ids => [ids.concat(id), {n:gui + 1}]);      // ghi "đã nhắc" TRƯỚC khi gửi — xem api/cron.php
         const [ok, m] = await tgSend(c.token, chat, tgTaskText(t, nowVn.date), topic, tgTaskKeys(t));
-        if (!ok){ err = m; break; }
-        okIds.push(String(t.id || ''));
+        if (!ok){ err = m; hong = id; break; }
+        gui++;
       }
     }
     if (!err && fresh.length > CAP)
       await tgSend(c.token, chat, `…và ${fresh.length - CAP} việc nữa — mở app để xem hết.`, topic);
 
-    last[feed] = {date:nowVn.date, ids:[...new Set([...sent, ...okIds])], at:nowIso, n:okIds.length};
-    if (err) last[feed].error = err;
-    wrote = true;
-    report.push(`${label}: ` + (err ? `hỏng sau ${okIds.length} tin — ${err}` : `đã gửi ${okIds.length} việc`));
+    if (err) ghiLast(feed, ids => [ids.filter(x => x !== hong), {n:gui, error:err}]);
+    report.push(`${label}: ` + (err ? `hỏng sau ${gui} tin — ${err}` : `đã gửi ${gui} việc`));
   }
-
-  if (wrote) kvSet('tg_last', last);
-  kvSet('tg_snooze', snooze);
-  return txt(report.join('\n'));
+  return report.join('\n');
 }
 
 /* ---------------- webhook: bản Node của api/tg.php ---------------- */
@@ -1151,7 +1161,7 @@ async function tgHook(req, res, body){
   /* hoàn tác kỳ số liệu bot vừa ghi — không liên quan danh sách nhắc */
   if (op === 'undo'){
     const r = db().prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?')
-                  .run(new Date().toISOString(), 'adperiods', taskId);
+                  .run(isoSau(itemLuc('adperiods', taskId)), 'adperiods', taskId);
     if (r.changes > 0){ await answer('Đã xoá kỳ vừa ghi'); await stamp('<b>đã xoá</b>'); }
     else await answer('Không tìm thấy kỳ đó nữa');
     return txt('ok');
@@ -1286,7 +1296,7 @@ const ingBid = m => { const t = String(m.type || '').toLowerCase();
 const ingKey = (sku, name) => (sku ? 's:' + sku + '|' : '') + 'n:' + String(name || '').trim().toLowerCase();
 const ingExists = (kind, id) => !!db().prepare('SELECT 1 FROM items WHERE kind = ? AND item_id = ?').get(kind, id);
 function ingItemSave(kind, id, data, co){
-  const at = new Date().toISOString();
+  const at = isoSau(co ? itemLuc(kind, id) : '');
   Object.assign(data, {id, updatedAt:at, deleted:false, by:'auto'});
   const j = JSON.stringify(data);
   if (co) db().prepare('UPDATE items SET data = ?, updated_at = ?, deleted = 0 WHERE kind = ? AND item_id = ?').run(j, at, kind, id);
@@ -1569,9 +1579,8 @@ function adIngest(histCsv, campCsv){
     });
   });
 
-  const at = new Date().toISOString();
   const don = D.prepare('UPDATE items SET deleted = 1, updated_at = ? WHERE kind = ? AND item_id = ?');
-  days.forEach(c => { if (c.src === 'auto' && c.date && c.date < giuTu) don.run(at, 'addays', String(c.id)); });
+  days.forEach(c => { if (c.src === 'auto' && c.date && c.date < giuTu) don.run(isoSau(itemLuc('addays', String(c.id))), 'addays', String(c.id)); });
 
   const soNgay = Math.max(0, ...Object.values(dung).map(d => Object.keys(d).length));
   if (soNgay >= 28) kvSet('ingest_full', new Date().toISOString());
@@ -2040,7 +2049,8 @@ function chatBot(inp){
     const ok = !!x.ok;
     D.prepare('UPDATE chat_lenh SET trang = ?, kq = ? WHERE id = ?').run(ok ? 'ok' : 'loi', chatTxt(x.err, 300), l.id);
     const cu = chatGet(D, l.conv);
-    if (ok && cu && cu.trang === 'cho'){ cu.data.traLoiLuc = Date.now(); chatPut(D, l.conv, cu.data, chatSauTraLoi(cu.data), l.by_name); }
+    const them = cu && l.kq != null && (+cu.data.tKhach || 0) > (+l.kq || 0);      // khách nhắn thêm lúc câu trả lời còn đang đi
+    if (ok && cu && !them && cu.trang === 'cho'){ cu.data.traLoiLuc = Date.now(); chatPut(D, l.conv, cu.data, chatSauTraLoi(cu.data), l.by_name); }
     n.kq++;
   }
   D.prepare(`UPDATE chat_lenh SET trang = 'loi', kq = 'Quá 30 phút bot chưa gửi — bạn gửi tay giúp.'
@@ -2058,7 +2068,7 @@ function chatList(){
   const D = db(); chatTables(D);
   const lenh = {};
   for (const l of D.prepare('SELECT * FROM chat_lenh WHERE id IN (SELECT MAX(id) FROM chat_lenh GROUP BY conv)').all())
-    lenh[l.conv] = {id:l.id, trang:l.trang, kq:l.kq || '', at:l.at, by:l.by_name, text:l.text};
+    lenh[l.conv] = {id:l.id, trang:l.trang, kq:l.trang === 'cho' ? '' : l.kq || '', at:l.at, by:l.by_name, text:l.text};
   const items = D.prepare(`SELECT * FROM chat_viec WHERE trang != 'xong' OR xong_at >= ?
       ORDER BY CASE trang WHEN 'cho' THEN 0 WHEN 'theo' THEN 1 ELSE 2 END, at DESC LIMIT 700`)
     .all(new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19) + 'Z')
@@ -2084,10 +2094,11 @@ function chatDon(inp, by){
     .forEach(r => { if (st.run(chatNow(), String(by || '').slice(0, 60), r.conv).changes) don.push([r.conv, r.xong_by || '']); });
   return {don};
 }
-function chatAct(conv, act, text, by){
+function chatAct(conv, act, text, by, thay){
   const D = db(); chatTables(D);
   const cu = chatGet(D, conv);
   if (!cu) return {error:'Không thấy hội thoại này.'};
+  if (thay != null && act !== 'mo' && (+cu.data.tKhach || 0) > (+thay || 0)) return {error:'Khách vừa nhắn thêm. Đọc tin mới rồi bấm lại nhé.'};
   if (act === 'xong') chatPut(D, conv, cu.data, 'xong', by);
   else if (act === 'mo') chatPut(D, conv, cu.data, 'cho');
   else if (act === 'gui'){
@@ -2095,7 +2106,7 @@ function chatAct(conv, act, text, by){
     if (!text) return {error:'Câu trả lời đang trống.'};
     if (cu.trang !== 'cho') return {error:'Khách này đã được trả lời rồi.'};
     if (D.prepare(`SELECT COUNT(*) c FROM chat_lenh WHERE conv = ? AND trang = 'cho'`).get(conv).c > 0) return {error:'Đang chờ bot gửi câu trước.'};
-    D.prepare(`INSERT INTO chat_lenh (conv, text, by_name, at, trang) VALUES (?,?,?,?, 'cho')`).run(conv, text, (by || 'Waxshop').slice(0, 60), chatNow());
+    D.prepare(`INSERT INTO chat_lenh (conv, text, by_name, at, trang, kq) VALUES (?,?,?,?, 'cho', ?)`).run(conv, text, (by || 'Waxshop').slice(0, 60), chatNow(), String(+cu.data.tKhach || 0));
   } else return {error:'Thao tác lạ.'};
   return {ok:true};
 }

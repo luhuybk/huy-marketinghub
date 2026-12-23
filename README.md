@@ -237,6 +237,24 @@ IMMEDIATE`, `KhStmt` lấy xong một dòng là đóng câu đọc. Sau khi sử
 cả lúc đang nạp số quảng cáo. Hệ quả: **không đọc nhiều dòng bằng `while
 (fetch())`**, dùng `fetchAll()`.
 
+**Đọc rồi mới ghi thì giữ sổ TRƯỚC khi đọc (23/12/2026).** Hết báo lỗi chưa phải là
+hết sai. Hai nơi cùng đọc một danh sách, mỗi bên sửa phần mình rồi ghi lại cả danh
+sách, thì bên ghi sau xoá mất phần của bên ghi trước mà không ai được báo. Chen thử
+từng cặp thao tác trên bản sao: 430 lượt sai trong 16.554, nhiều nhất là chủ vừa bấm
+*Thu hồi* một máy thì một lượt bot báo về làm máy đó có quyền lại. Luật từ đây:
+
+- Lệnh nào đọc để quyết định rồi mới ghi thì bọc trong `giuSo()` (`api/lib.php`), câu
+  đọc nằm **bên trong**. Trong đó không băm mật khẩu, không gọi mạng (tin Telegram để
+  dành bằng `nhaSoRoi()`), không gọi `out()`. Gọi `fail()` thì được: sổ tự huỷ phần dở.
+- Máy chủ ghi đè một bản ghi thì đóng giờ bằng `isoSau()`, app thì `stamp()` / `touch()`.
+  Giờ đóng luôn mới hơn bản đang có. Hai máy lệch đồng hồ mà đóng giờ thường thì bản
+  sửa sau hoá ra "cũ hơn" và bị bỏ qua.
+- Tin Telegram: ghi "đã gửi" trước, gửi sau, hỏng thì gạch lại. Ghi sau thì hai lượt
+  chạy cùng lúc ra hai tin giống nhau.
+- Còn lại một giới hạn có chủ ý: hai người sửa **cùng một bản ghi** trong vòng một
+  lượt đồng bộ thì bản lưu sau thắng cả bản ghi. Bản bị nhân viên đè còn trong
+  `items_rev` để hoàn tác.
+
 **Đồng bộ ở nền không được đụng tới chữ đang gõ.** Vẽ lại vì có dữ liệu mới về thì
 gọi `renderNen()` (`js/app.js`), không gọi `render()`: nó đợi người dùng ngừng gõ
 2,5 giây, rồi vẽ lại và trả nguyên chữ, con trỏ, chỗ cuộn, các khối đang mở. Trước
@@ -3369,6 +3387,8 @@ Bot chat CSKH (`sapo-chatbot/`, chạy trên VPS cùng bot QC) đọc hộp chat
 - Trang `#chat` (quyền `chat`): ⏳ Chờ trả lời (bản nháp AI sửa được) · 📌 Cần theo dõi (đã trả lời nhưng còn việc trong ghi chú `bao_ban`) · ✅ Đã xong (3 ngày).
 - **📤 Gửi cho khách** chỉ ghi một lệnh vào `chat_lenh`; bot hỏi Hub ~20 giây/lần, kiểm lại hội thoại (đã có người trả lời trong Sapo thì không gửi) rồi gửi. Lệnh quá 30 phút tự huỷ. Hub không tự gửi gì cho khách.
 - Shop trả lời trong Sapo → bot báo `tl`, việc tự chuyển sang Cần theo dõi / Đã xong. Khách nhắn thêm → việc mở lại.
+- **Bấm trên màn hình cũ (23/12/2026).** Trang 30 giây mới hỏi lại một lần, nên nút *Gửi cho khách* và *Đã xử lý* gửi kèm `tk` = giờ tin khách đang hiện trên thẻ. Khách vừa nhắn thêm thì máy chủ từ chối, app tải tin mới rồi đưa tới đúng thẻ đó. Trước đây việc bị đóng luôn, câu hỏi mới biến mất mà chưa ai đọc.
+- Khách nhắn thêm trong lúc câu trả lời còn đang đi thì việc vẫn mở, thẻ hiện dòng *📤 Câu gửi trước đó* để không ai trả lời trùng. Lúc lệnh còn chờ, cột `chat_lenh.kq` giữ giờ tin khách mà câu đó trả lời.
 - Dữ liệu ở bảng `chat_viec` / `chat_lenh` (có tin khách) — không đồng bộ qua `items`. Luật ở `chatBot()`/`chatList()`/`chatAct()` trong `api/lib.php`, bản Node trong `serve.js`.
 
 **📌 Cần theo dõi** xếp mới nhất lên đầu, có ô tìm và lọc theo loại / gian hàng, mỗi lượt 40 thẻ. Nút *🧹 Dọn việc cũ…* đóng một lượt mọi việc cũ hơn 1 / 3 / 7 ngày (action `chat_don`, `chatDon()`): máy chủ trả về đúng danh sách vừa đóng, nút *↩ Hoàn tác* gửi lại danh sách đó là về như cũ, kể cả tên người đã trả lời.

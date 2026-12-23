@@ -260,7 +260,7 @@ const Server = (() => {
   const rivalShopSave = (id, every) => call('rival_shop_save', {id, every});
   /* 💬 Tin khách cần xử lý (bot chat CSKH) */
   const chatList = ()                => call('chat_list');
-  const chatAct  = (conv, act, text) => call('chat_act', {conv, act, text: text || ''});
+  const chatAct  = (conv, act, text, tk) => call('chat_act', {conv, act, text: text || '', tk});   // tk: giờ tin khách đang hiện trên thẻ
   const chatDay  = d                 => call('chat_day', d);
   const chatDon  = d                 => call('chat_don', d);      // {truoc} dọn việc cũ · {mo:[…]} hoàn tác
   /* 🩺 những thứ tự chạy, cái nào đang đứng (trang Hôm nay của chủ) */
